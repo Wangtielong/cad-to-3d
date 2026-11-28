@@ -1,0 +1,21 @@
+{
+  "note": "Cross-floor calibration template. Origin (0,0) = elevator shaft centre (multi-storey villa) or primary structural corner (flat). World axes: +X east, +Z south, +Y up.",
+  "datum": "elevator_shaft_center",
+  "reference_dimension_m": {
+    "stair_tread": 0.28,
+    "standard_door": 0.90
+  },
+  "floors": {
+    "B1": { "sheet": "B1", "cx": 450.0, "cy": 310.0, "s": 0.045, "rotation": 270 },
+    "1F": { "sheet": "1F", "cx": 445.0, "cy": 350.0, "s": 0.045, "rotation": 270 },
+    "2F": { "sheet": "2F", "cx": 398.0, "cy": 372.0, "s": 0.032, "rotation": 270 },
+    "3F": { "sheet": "3F", "cx": 402.0, "cy": 368.0, "s": 0.031, "rotation": 270 }
+  },
+  "levels": {
+    "B1": { "floor": -4.2, "slab0": -4.55, "ceil": -0.35, "low": -5.05 },
+    "1F": { "floor": 0.0, "slab0": -0.35, "ceil": 3.6, "living": -0.45, "ground": -0.15 },
+    "2F": { "floor": 3.95, "slab0": 3.6, "ceil": 7.25 },
+    "3F": { "floor": 7.6, "slab0": 7.25, "ceil": 10.9 },
+    "roof": { "floor": 11.35, "slab0": 10.9, "parapet": 11.8, "bulkhead": 14.05 }
+  }
+}

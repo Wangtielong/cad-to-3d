@@ -1,0 +1,31 @@
+// Example room labels & floor metadata (rename to js/labels.js for your project).
+// Coordinate system: origin (0, 0) = elevator shaft centre or flat-corner datum; +X east, +Z south, +Y up.
+export const FLOOR_INFO = {
+  B1: { name: '地下一层', en: 'BASEMENT', note: '下沉庭院 · 休闲厅 · 车库' },
+  '1F': { name: '一层', en: 'FIRST FLOOR', note: '入户门厅 · 客厅 · 餐厅 · 厨房' },
+  '2F': { name: '二层', en: 'SECOND FLOOR', note: '次卧套房 · 起居厅 · 露台' },
+  '3F': { name: '三层', en: 'THIRD FLOOR', note: '主卧套房 · 衣帽间 · 空中花园' },
+};
+
+export const LABELS = {
+  B1: [
+    { n: '下沉花园', e: 'SUNKEN GARDEN', p: [-12.0, 2.0], v: 1 },
+    { n: '休闲厅', e: 'LOUNGE', p: [-5.0, 3.5] },
+    { n: '车库', e: 'GARAGE', p: [-10.0, 11.0], y: -5.0 },
+  ],
+  '1F': [
+    { n: '客厅', e: 'LIVING ROOM', p: [-5.2, 4.4], y: -0.45 },
+    { n: '入户门厅', e: 'ENTRANCE LOBBY', p: [0.0, 7.2] },
+    { n: '餐厅', e: 'DINING', p: [3.0, 5.8] },
+    { n: '厨房', e: 'KITCHEN', p: [6.4, 2.5] },
+    { n: '南庭院', e: 'SOUTH GARDEN', p: [-9.0, 11.0], v: 1, y: -0.15, o: 1 },
+  ],
+  '2F': [
+    { n: '西侧次卧', e: 'WEST SUITE', p: [-7.0, 3.0] },
+    { n: '东侧次卧', e: 'EAST SUITE', p: [5.2, 1.2] },
+  ],
+  '3F': [
+    { n: '主卧室', e: 'MASTER BEDROOM', p: [-1.0, 3.8] },
+    { n: '空中花园', e: 'SKY GARDEN', p: [-7.0, 5.0], v: 1, o: 1 },
+  ],
+};

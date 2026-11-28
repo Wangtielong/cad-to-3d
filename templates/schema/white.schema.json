@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WhiteModelData",
+  "description": "Project geometry schema consumed by the Three.js gallery white-model viewer (data/white.json).",
+  "type": "object",
+  "required": ["levels", "floors"],
+  "properties": {
+    "levels": {
+      "type": "object",
+      "description": "Elevation table in metres per storey (floor, slab0, ceil, optional sunken/low sub-levels)."
+    },
+    "floors": {
+      "type": "object",
+      "description": "Per-storey geometry keyed by floor code (e.g. B1, 1F, 2F, 3F).",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "slab": { "type": "array", "description": "Closed 2D polygon loops [[x,z], ...] for structural floor slabs." },
+          "inner": { "type": "array", "description": "Closed 2D loops for finished indoor floor planes & nightlight bake mask." },
+          "walls": { "type": "array", "description": "Closed 2D loops for solid structural/partition walls (never include thin glass partitions)." },
+          "glass": { "type": "array", "description": "Window/glazing line segments [x0, z0, x1, z1] or {a, b, sill, top}." },
+          "glassPartitions": { "type": "array", "description": "Frameless 1-3 cm bathroom/interior glass partitions kept separate from solid walls." },
+          "furn": { "type": "array", "description": "Abstract gallery furniture tuples [type, x, z, L, W, angleRad, backSign, optionalHeight]." },
+          "doors": { "type": "array", "description": "Articulated door specs (kind: swing | slide | pocket | garage)." },
+          "curtains": { "type": "array", "description": "Double-layer pleated curtain tracks (must match real window openings)." },
+          "headers": { "type": "array", "description": "Solid concrete lintels above doorways and full-height sliding doors." },
+          "stairs": { "type": "array", "description": "Parametric stair flights & landings." }
+        }
+      }
+    },
+    "site": {
+      "type": "object",
+      "description": "Courtyard ground, perimeter walls, lawn, gravel beds, mirror pools, stepping stones, and trees."
+    }
+  }
+}

@@ -1,0 +1,10 @@
+.DS_Store
+node_modules/
+.env
+*.local
+__pycache__/
+*.pyc
+scripts/macos/bin/
+dist/
+shots/
+exports/
