@@ -3,34 +3,81 @@
   "title": "WhiteModelData",
   "description": "Project geometry schema consumed by the Three.js gallery white-model viewer (data/white.json).",
   "type": "object",
-  "required": ["levels", "floors"],
+  "required": ["meta", "levels", "floors"],
   "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["typology"],
+      "properties": {
+        "project": { "type": "string", "description": "Display project title (anonymized if requested)." },
+        "kicker": { "type": "string", "description": "Short uppercase subtitle above title." },
+        "subtitle": { "type": "string" },
+        "legend": { "type": "string" },
+        "typology": {
+          "type": "string",
+          "enum": ["flat", "duplex", "villa"],
+          "description": "MANDATORY building typology. 'flat' = slab-building/high-rise apartment (forbids villa lawns/perimeter walls/boulders); 'duplex' = multi-storey apartment; 'villa' = detached villa with full site."
+        },
+        "source": { "type": "string", "description": "Original CAD filename." }
+      }
+    },
     "levels": {
       "type": "object",
-      "description": "Elevation table in metres per storey (floor, slab0, ceil, optional sunken/low sub-levels)."
+      "description": "Elevation table in metres per storey: { floor, slab0, ceil, ground?, low? }."
     },
     "floors": {
       "type": "object",
-      "description": "Per-storey geometry keyed by floor code (e.g. B1, 1F, 2F, 3F).",
+      "description": "Per-storey geometry keyed by floor code (e.g. 1F or B1, 1F, 2F, 3F).",
       "additionalProperties": {
         "type": "object",
+        "required": ["slab", "inner", "walls"],
         "properties": {
           "slab": { "type": "array", "description": "Closed 2D polygon loops [[x,z], ...] for structural floor slabs." },
           "inner": { "type": "array", "description": "Closed 2D loops for finished indoor floor planes & nightlight bake mask." },
           "walls": { "type": "array", "description": "Closed 2D loops for solid structural/partition walls (never include thin glass partitions)." },
-          "glass": { "type": "array", "description": "Window/glazing line segments [x0, z0, x1, z1] or {a, b, sill, top}." },
-          "glassPartitions": { "type": "array", "description": "Frameless 1-3 cm bathroom/interior glass partitions kept separate from solid walls." },
-          "furn": { "type": "array", "description": "Abstract gallery furniture tuples [type, x, z, L, W, angleRad, backSign, optionalHeight]." },
-          "doors": { "type": "array", "description": "Articulated door specs (kind: swing | slide | pocket | garage)." },
-          "curtains": { "type": "array", "description": "Double-layer pleated curtain tracks (must match real window openings)." },
-          "headers": { "type": "array", "description": "Solid concrete lintels above doorways and full-height sliding doors." },
-          "stairs": { "type": "array", "description": "Parametric stair flights & landings." }
+          "low": { "type": "array", "description": "Optional half-height solid walls (1.05 m)." },
+          "platforms": { "type": "array", "description": "Optional raised platforms (地台): { rect:[x0,z0,x1,z1] | loop, h, step?:[x0,z0,x1,z1] }." },
+          "windows": { "type": "array", "description": "Silled exterior windows: { a:[x,z], b:[x,z], sill, top, t } — renders sill wall, blue-capped header, 5 cm stone sill, mullions & glazing." },
+          "glass": { "type": "array", "description": "Full-height glazing line segments [x0, z0, x1, z1]." },
+          "glassPartitions": { "type": "array", "description": "Frameless 1.2 cm bathroom/interior glass partitions [x0, z0, x1, z1, optionalH] kept separate from solid walls." },
+          "furniture": { "type": "array", "description": "Gallery furniture tuples [type, x, z, L, W, angleRad, backSign] derived from CAD via scripts/furn.mjs." },
+          "doors": { "type": "array", "description": "Articulated door specs (kind: swing | double | slide | pocket | garage)." },
+          "curtains": { "type": "array", "description": "Double-layer pleated curtain tracks { id, a, b, n, y0, y1 } — MUST match real glazing and lie inside floor.inner." },
+          "headers": { "type": "array", "description": "Solid concrete lintels above doorways and full-height sliding doors (auto-capped with Klein-blue halftone)." },
+          "rail": { "type": "array", "description": "Continuous glass balustrades (array of polylines [[x,z], ...])." },
+          "stairs": { "type": "array", "description": "Parametric stair flights & landings." },
+          "roof": { "type": "array", "description": "Optional roof polygon loops (used in multi-storey overview)." }
         }
       }
     },
     "site": {
       "type": "object",
-      "description": "Courtyard ground, perimeter walls, lawn, gravel beds, mirror pools, stepping stones, and trees."
+      "description": "Outdoor context. For 'flat', ONLY CAD-drawn terrace/deck/pools/planters/trees are allowed; boundary/lawn/boulders are forbidden.",
+      "properties": {
+        "groundY": { "type": "number" },
+        "terrace": { "type": "array", "description": "CAD-drawn balcony or ground-floor terrace polygons." },
+        "deck": { "type": "array" },
+        "paving": { "type": "array" },
+        "pools": { "type": "array", "description": "CAD-drawn water features [x0,z0,x1,z1] or polygon loop." },
+        "planters": { "type": "array", "description": "CAD-drawn planter beds [x0,z0,x1,z1,optionalH]." },
+        "trees": { "type": "array", "description": "CAD-drawn trees ONLY: [x, z, H, W, stems] — always rendered as Style D leaf-card Oriental trees with Clearance." },
+        "shrubs": { "type": "array" },
+        "rail": { "type": "array" },
+        "boundary": { "type": "array", "description": "Villa/duplex courtyard perimeter walls ONLY (forbidden for flat)." },
+        "lawn": { "type": "array", "description": "Villa/duplex courtyard lawn polygons ONLY (forbidden for flat)." }
+      }
+    },
+    "labels": {
+      "type": "array",
+      "description": "Room labels [{ n, e?, p:[x,z], f?, v? }]."
+    },
+    "views": {
+      "type": "object",
+      "description": "Optional custom camera presets { overview, top, explode, ... }."
+    },
+    "lift": {
+      "type": "object",
+      "description": "Optional multi-storey elevator shaft opening spec."
     }
   }
 }

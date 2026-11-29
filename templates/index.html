@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>某住宅项目 · 建筑白模</title>
+<title>建筑白模</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/model.css">
@@ -33,26 +33,21 @@
 <div id="labels"></div>
 
 <header class="brand">
-  <div class="kicker">RESIDENTIAL PROJECT</div>
-  <h1>某住宅项目</h1>
-  <div class="sub"><span>B1–3F</span><em></em><span>建筑白模</span></div>
+  <div class="kicker">ARCHITECTURAL MODEL</div>
+  <h1>建筑白模</h1>
+  <div class="sub"><span>1F</span><em></em><span>建筑白模</span></div>
 </header>
 <div class="compass" title="北"><div id="needle"><b></b><span>N</span></div></div>
 
 <div id="card"></div>
 
 <nav class="dock">
-  <div class="views">
+  <div class="views" id="viewsPrimary">
     <button data-view="overview" class="on">全景</button>
-    <button data-view="explode">分层</button>
+    <button data-view="top">顶视</button>
   </div>
   <span class="sep"></span>
-  <div class="views">
-    <button data-view="B1">B1</button>
-    <button data-view="1F">1F</button>
-    <button data-view="2F">2F</button>
-    <button data-view="3F">3F</button>
-  </div>
+  <div class="views" id="viewsFloors"></div>
   <span class="sep"></span>
   <div class="looks"><button data-look="0" class="on">日间</button><button data-look="1">夜间</button></div>
   <span class="sep"></span>
@@ -61,13 +56,13 @@
   <div class="comps">
     <button id="cDoor" class="lbl" title="平开 / 推拉 / 口袋门 · D">门 · 关</button>
     <button id="cCur" class="lbl on" title="双层褶皱窗帘 · C">窗帘 · 开</button>
-    <button id="cLift" class="lbl" title="电梯 B1–3F · V">电梯 · 1F</button>
+    <button id="cLift" class="lbl" title="电梯 · V">电梯 · 1F</button>
   </div>
 </nav>
 <div class="scenes" id="scenes"></div>
-<div class="hint">拖动旋转 · 滚轮缩放 · 右键平移<br>0 全景 · E 分层 · 1–4 B1 / 1F / 2F / 3F<br>T 顶视 · 空格 日间 / 夜间 · L 灯光场景<br>B 标注 · H 隐藏界面<br>D 门 · C 窗帘 · V 电梯 · 点击门 / 窗帘开合</div>
-<div class="legend"><b></b>全景 · B1–3F 建筑白模</div>
-<div id="veil"><div class="ld"><span>某住宅项目</span><i></i></div></div>
+<div class="hint">拖动旋转 · 滚轮缩放 · 右键平移<br>0 全景 · T 顶视 · E 分层 · 空格 日间 / 夜间<br>L 灯光场景 · B 标注 · H 隐藏界面<br>D 门 · C 窗帘 · V 电梯</div>
+<div class="legend"><b></b>建筑白模</div>
+<div id="veil"><div class="ld"><span>载入模型</span><i></i></div></div>
 <script>if (new URLSearchParams(location.search).has('shot')) document.body.classList.add('shot');</script>
 <script type="module" src="js/w/app.js"></script>
 </body>
