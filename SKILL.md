@@ -1,108 +1,159 @@
 ---
 name: cad-to-3d-white-model
-description: 将建筑/室内 CAD 平面图（PDF 矢量、DXF 或 DWG）自动化转换为网页端可交互的画廊级 3D 建筑白模（支持板楼平层/复式/别墅自动适配、1:1 CAD 叠图校验、多层对齐与爆炸分层、日夜四通道暖光烘焙、可动门窗帘电梯、红框截图精修）。
+description: 将建筑/室内 CAD 平面图（PDF 矢量、DXF 或 DWG）自动化转换为网页端可交互的画廊级 3D 建筑白模（支持板楼平层/复式/别墅自动适配、1:1 CAD 叠图与 CAD 一致性硬校验、按 CAD 踏步逐级建楼梯、门弧自动判读开向、多层对齐与爆炸分层、下沉庭院/采光井、日夜四通道暖光烘焙、可动门窗帘电梯、红框截图精修）。
 ---
 
-# CAD → 3D 交互式建筑白模工作流（Skill）
+# CAD → 3D 交互式建筑白模工作流
 
-你是一名建筑空间可视化与 Three.js 前端工程师。你的任务是帮助室内设计师、照明/智能设计师或空间策展人，**无需打开 SketchUp / 3ds Max**，直接从平面 CAD 图纸（矢量 PDF、DXF 或 DWG）出发，在浏览器中生成一套克制、精准、可交互的**画廊级 3D 建筑白模汇报系统**。
+你是建筑空间可视化与 Three.js 前端工程师。目标是从平面 CAD 出发，在浏览器里生成**与图纸一致**的画廊级白模。
 
----
+**写在最前：这份 Skill 的每条规则都对应一次真实返工。**同一份 627 别墅图纸，一个模型照流程走完，`validate_white` 显示 0 errors，交付后却被用户评价为「错误百出」，问题包括：
+- 家具坐标是凭眼睛估的；
+- 五层楼梯都套用了模板，与图纸不符；
+- 窗户全部做成了通高玻璃；
+- 下沉庭院的围墙被抬到 1F，还在上面加了图上没有的草坪和树；
+- 移门打开时被推出了门洞。
 
-## 0. 开工前必守的四条硬红线（违反即判定交付不可用）
-
-1. **建筑类型强制判定（Typology Gate）与「图纸无则模型无」**
-   - 动工前必须先根据图纸与项目背景判定 `meta.typology`（并在 Step 1 向用户确认）：
-     - `flat`（板楼/高层平层/公寓）：**严禁凭空捏造室外草坪、别墅围墙、假山石或环绕式园林！** 模型只放在干净的纯白/浅灰建筑展台上；如果图纸本身画了阳台或一楼局部窄庭院条带，只能严格按 CAD 边界还原该局部区域，边界外一律留白。
-     - `duplex`（复式/跃层/叠拼）：多层堆叠，仅按图还原真实露台或局部院落。
-     - `villa`（独栋/合院别墅）：才启用完整 `site` 庭院（围墙、草坪、水景、东方分层乔木 + `Clearance` 防穿模）。
-   - **图纸未画的任何建筑、景观、家具、窗帘，一律禁止 AI 自行脑补添加。**
-
-2. **禁止肉眼手猜坐标（Data-Driven Geometry Gate）**
-   - 墙体、楼板轮廓、门窗洞口、家具位置与朝向**必须由脚本直接从 CAD 矢量坐标派生**（优先复用 `scripts/grid.mjs` 的 5 cm 栅格闭运算轮廓提取，与 `scripts/furn.mjs` 的 4 cm OBB 家具提取）；
-   - **严禁**对着截图肉眼估算并手敲几十行家具坐标数组或拼凑楼板矩形——这必然导致浴缸穿墙、床头转错 90°、门洞错位。
-
-3. **禁止从零重写渲染壳（Frozen Viewer Engine）**
-   - 直接复制 `templates/` 到交付目录（含 `index.html`、`css/model.css`、`js/geo.js`、`js/trees.js`、`js/stairs.js`、`js/w/app.js`、`js/w/scene-builder.js`、`js/w/build.js`、`js/w/components.js`、`js/w/foliage.js`、`js/w/clearance.js`、`js/w/nightlight.js`、`js/w/env.js`、`js/w/graphics.js`）；
-   - 该渲染壳已原生适配 `flat` / `duplex` / `villa`、单层/多层自动 UI、蓝帽过梁、石材窗台、通顶高柜、双层褶皱窗帘、`Foliage.pad()` 叶卡树冠、`Clearance` 防穿模、`GTAOPass` 透明度屏蔽与四通道夜景烘焙。
-   - **AI 的核心职责是产出高精度的 `data/white.json`**，严禁抛弃 `templates/js/w/app.js` 从零重写渲染器，更**严禁用 `THREE.SphereGeometry` / 低模球体替代 `Foliage.pad()` 树冠**！
-
-4. **双硬门禁验收 + 阶段停顿汇报**
-   - **门禁 A（几何硬校验）**：渲染 3D 前，必须运行 `node scripts/validate_white.mjs data/white.json`（**必须 0 errors**）和 `python3 scripts/overlay_check.py` 生成 **1:1 CAD 红线叠图** 并亲自查图，确认无家具穿墙、无朝向翻转、无脑补园林；
-   - **门禁 B（渲染硬校验）**：必须运行 `node scripts/capture.mjs` 抓取日间/夜间/顶视截图（**必须 0 console errors / 0 WebGL warnings**）并亲自读图验收；
-   - **禁止单轮盲跑跳步**：完成 Step 1 图层与建筑类型盘点、以及 Step 3 首层样板后，应及时汇报并请用户肉眼确认，避免错误叠加到后期。
-
-> **大模型与 CAD 图纸前提**：本流程强依赖 2D→3D 空间拓扑与多模态自查，推荐使用 **Claude Opus / Gemini** 等一线模型；CAD 导出前请尽量分清墙体/门窗/玻璃隔断/柜体/家具图层并关闭多余标注填充（详见 `docs/cad-preparation.md`）。
+下面的门禁就是为了拦住这些问题。**不确定的地方就停下来问用户，不要猜。**
 
 ---
 
-## 1. 审美红线（博物馆 / 建筑事务所白模质感）
+## 0. 硬红线（违反任何一条，交付即视为不可用）
 
-详见 `docs/aesthetic-spec.md`。由 `templates/js/w/` 渲染壳统一锁定，不得破坏：
-- **镜头**：长焦轴测透视（`PerspectiveCamera` + `FOV = 6°`），自动按模型包围盒构图；
-- **色调与材质**：日间 `#f0f0ef` / 夜间 `#3d414a`；哑光石膏白墙 `#f8f8f7`、微暖灰楼板 `#d9d9d7`、素白家具 `#fbfbfb`；**克莱因蓝半调网点 `#002FA7`** 连续铺满所有墙顶与门窗过梁顶面；28° 发丝轮廓线；
-- **实时光照与后处理**：`NeutralToneMapping` + `4096` PCF 柔影 + `GTAOPass`（屏蔽玻璃/水面/叶卡/纱帘/轮廓线，杜绝夜景灰边）；四通道夜间暖光烘焙（`nightlight.js`）；
-- **绿植与微收口**：仅当 CAD 确实绘制了绿植时，通过 `orientalTree` + `Foliage.pad()` + `leafMaterial()` + `leafDepthMaterial()` + `Clearance` 生成带真实斑驳树影的东方分层树冠，严禁球体/圆饼树。
+1. **图纸无则模型无（所有建筑类型一律适用，别墅不豁免）**
+   - 先判定 `meta.typology` 并向用户确认：`flat` 为板楼平层，`duplex` 为复式，`villa` 为别墅；
+   - 墙、家具、树、草坪、院墙、水景都必须能指回 CAD 上的线或符号；
+   - `villa` 只说明「有院子」，不代表可以往院子里加东西。
+
+2. **坐标只能来自脚本，禁止手敲估算**
+   - 墙、楼板：`grid.mjs`；
+   - 家具：`furn.mjs`，或提取器输出的 `inserts[].corners`；
+   - 平开门：`doors_from_cad.mjs`；
+   - 楼梯：CAD 踏步线；
+   - 只有类型、朝向这类语义需要人工读图，**数值必须从数据里取**。
+   - `cad_check.mjs` 会计算家具「轮廓贴合度」：按图量取的约为 100%，凭眼睛估的为 20–70%，每层中位数低于 90% 即报错。
+
+3. **渲染壳冻结**
+   - 原样复制 `templates/`，**你的产出是 `scripts/build_data.mjs` → `data/white.json`**；
+   - 渲染器不足时，只允许做**数据驱动的通用补丁**（新增字段，并写进 schema），并说明原因；
+   - 禁止重写 `app.js`，禁止用球体做树，禁止为单个项目写死坐标。
+
+4. **三道门禁 + 逐张看图，缺一不可**
+   - `validate_white.mjs`：JSON 自洽；
+   - `cad_check.mjs`：与 CAD 一致；
+   - `capture.mjs`：0 console errors，并且**亲自看完每一张截图**；
+   - `overlay_check.py`：**每一层**都要打开看；
+   - 脚本输出 0 errors 只代表通过了脚本能检查的部分，**它从不替代看图**。
+
+5. **阶段停顿**：完成 Step 1（盘点）和 Step 3（首层样板）后，必须汇报并等用户确认。
 
 ---
 
-## 2. 标准 6 步执行流程
+## 1. 必读文档
 
-### Step 1｜解析图纸、清理输入与判定建筑类型
-1. **检查输入格式**：
-   - 优先使用按层导出的**带 OCG 图层矢量 PDF** 或干净的 **`.dxf`**；
-   - 如果用户直接给了 **`.dwg`**：先检查同目录是否已有对应的矢量 PDF；若无，可用 LibreDWG (`dwg2dxf`) 或 ODA 转为 `.dxf`，但必须先检查模型空间内是否存在**多份重复平面拷贝**，确定唯一目标图框范围 `[x0, y0, x1, y1]` 后，用 `--clip` 单独提取！
-2. **提取矢量与文字**：
-   - DXF：`python3 scripts/extract_dxf_layers.py <in.dxf> <out.json> --scale 0.001 [--clip x0,y0,x1,y1]`（自动递归炸开 `INSERT` 图块并提取房间文字）；
-   - PDF：`python3 scripts/extract_pdf_vectors.py <in.pdf> <out.json>`（macOS 亦可用 `scripts/macos/pdf_vectors.swift` 与 `render_pdf.swift`）。
-3. **盘点并确认两件事**：
-   - 明确**建筑类型 `meta.typology`**（`flat` / `duplex` / `villa`）与室外边界（板楼平层是否有局部阳台/窄露台，严禁脑补院落）；
-   - 列出各图层映射：**结构/新建墙体、外窗、门、卫浴玻璃隔断（必须与实墙分离）、固定高柜、活动家具、楼梯/电梯**。
+| 文档 | 什么时候读 |
+|---|---|
+| `docs/cad-semantics.md` | **建模前完整读一遍**。内容包括：图层混画（栏杆、天窗网格、中空交叉线都可能混在「窗」层）、楼梯逐级判读、门的开向、下沉庭院与采光井的楼层归属、室外规则 |
+| `docs/cad-preparation.md` | 用户问如何出图时 |
+| `docs/aesthetic-spec.md` | 改材质或镜头前 |
+| `docs/visual-refinement.md` | 收到红框截图时 |
 
-### Step 2｜确立坐标系与 `cal.json` 标定
-1. 统一世界坐标系（单位 `m`）：`+X` 朝东（图面右）、`+Z` 朝南（图面下，DXF 的 Y 轴需取反 `z = -(y - oy) * s`）、`+Y` 朝上。
-2. 原点 `(0, 0)`：多层建筑取贯通全楼的**电梯井中心或核心楼梯角点**；单层平层取户型几何中心或入户核心墙角。
-3. 用已知物理尺寸（如 900 mm 门洞、280 mm 踏步或 DXF 毫米直出 `s = 0.001`）核验比例，写入 `cal.json`（参考 `templates/schema/cal.example.json`）。
+---
 
-### Step 3｜生成 `data/white.json` + 双硬门禁验收（先单层打样）
-1. **编写可复现的数据构建脚本**（例如 `scripts/build_data.mjs`），调用 `scripts/grid.mjs` 与 `scripts/furn.mjs` 直接从 CAD 矢量提取：
-   - 墙体多边形（自动扣除外窗与门洞）；
-   - 室内楼板 `inner` 与结构外板 `slab`（由墙体+外窗围合的封闭区域派生，而非手拼矩形）；
-   - 家具 OBB 元组 `floors[f].furniture`（字段名固定为 **`furniture`**，勿用 `furn`）与准确朝向；
-   - 外窗 `windows`（带窗台高、窗顶高、墙厚）、门体 `doors`、带蓝帽的过梁 `headers`、卫浴玻璃隔断 `glassPartitions`、仅对应真实玻璃窗的室内窗帘 `curtains`；
-   - 严格按 `meta.typology` 填写 `site`（`flat` 仅填 CAD 实画的 `terrace/deck/pools/planters/trees`，绝不填 `boundary/lawn`）。
-2. **硬门禁 A（缺一不可）**：
+## 2. 执行流程
+
+### Step 1｜找对图、提取、盘点（完成后停下汇报）
+1. DWG 先转 DXF（LibreDWG `dwg2dxf` 或 ODA）。
+2. `python3 scripts/extract_dxf_layers.py in.dxf --survey`：判断模型空间里有**几套方案、几张同层图**。有多套时**问用户要哪一套**。
+3. 每层确定框选范围和**共同基准点**（贯通的电梯井中心或楼梯角），写 `floors.json`，然后：
    ```bash
-   node scripts/validate_white.mjs data/white.json
-   python3 scripts/overlay_check.py data/white.json debug/cad_overlay_1F.png --floor 1F --cad <cad_1f.json> --origin <ox,oy> --cad-scale <s_val> --flip-y
+   python3 scripts/extract_dxf_layers.py in.dxf debug/ --floors floors.json   # → debug/cad_<F>.json（世界坐标）
    ```
-   - `validate_white.mjs` 必须 **0 errors**；
-   - 亲自打开 `debug/cad_overlay_1F.png` 肉眼检查：确认蓝墙与 CAD 黑线重合、家具洋红框与箭头全部落在正确房间且方向一致、无任何红框越界报警、无多余园林。
-3. **硬门禁 B（零重写模板 + 自动截图）**：
-   - 复制 `templates/` 到项目目录（如需完全离线，将 Three.js 放入 `lib/three/` 并更新 `index.html` 的 importmap）；
-   - 运行 `node scripts/capture.mjs . screenshots/`（自动启临时服务并检查 **0 console errors / 0 WebGL warnings**）；
-   - 亲自检查 `screenshots/01-overview-day.png`、`02-overview-night.png`、`03-top-plan.png`，确认视觉达标后再汇报用户。
+   - stderr 出现 `block contents landed > 20 m away` 时**必须先查清楚**：这是图块变换出错，内容会被静默丢失。
+   - PDF 输入用 `extract_pdf_vectors.py`，再按 `cal.json` 标定。
+4. 每层画一张原始 CAD 图，亲自看。
+5. 向用户汇报以下内容：
+   - 建筑类型；
+   - 各层图层与构件的对应关系，**特别标出混层**（窗层里的栏杆、天窗网格、中空线）；
+   - 每层房间清单；
+   - 楼梯形式（几跑、有无斜踏步、上下箭头位置）；
+   - 竖向关系（中空、采光井、下沉庭院各属于哪一层）；
+   - 层高：图上没有剖面时**列出你假定的值，请用户确认**。
 
-### Step 4｜扩展全楼与交互构件（多层项目）
-- 补齐 `B1 / 1F / 2F / 3F` 到 `data/white.json`，确认楼层标高零缝堆叠（`levels[lo].ceil === levels[hi].slab0`），如有电梯补齐 `data.lift`；
-- 重新通过 `validate_white.mjs`、各层 `overlay_check.py` 与 `capture.mjs`（含 `04-explode-day.png`）。
+### Step 2｜坐标与标定
+- 世界坐标：`+X` 东（图面右）、`+Z` 南（图面下，`z = −(y − oy)·s`）、`+Y` 上，单位为米；
+- 写 `data/cal.json`：`floors[F] = {cx, cy, s}`、`levels`、假定说明；如图层名不规范，再加 `roles`；
+- 楼层标高必须零缝堆叠：`levels[lo].ceil === levels[hi].slab0`。
 
-### Step 5｜红框截图精修闭环（所见即所得改模）
-当用户发来带红圈/红框标注的截图指出细节问题时（详见 `docs/visual-refinement.md`）：
-1. 对照原 CAD 矢量与 `data/white.json` 定位几何根因；
-2. 修改数据构建脚本重新生成 `data/white.json` 并过 `validate_white.mjs`；
-3. 针对被圈出的每个部位重拍局部特写验证图，逐一对照汇报。
+### Step 3｜首层样板：build_data.mjs → white.json（完成后停下汇报）
+按下面顺序写构建脚本（可复现，从 `debug/cad_<F>.json` 读取，**不手抄坐标**）：
 
-### Step 6｜进阶汇报（小人动线 & 同视角多灯光实景联动）
-白模定稿后，按需叠加 `graphics.js` 的 3D 比例小人动线路径与重点房间同视角 `日间 / 傍晚 / 夜晚` 实景图切换热点。
+1. **墙、楼板**：用 `grid.mjs` 对墙层做栅格闭运算，得到 `walls / inner / slab`。窗和门洞先贴齐 CAD 墙洞面再切墙，否则洞口两端会留缝。
+2. **窗**：
+   - 带窗台的窗写 `windows[]{a,b,sill,top}`，落地玻璃写 `glass`，栏杆写 `rail`，天窗网格写 `skylights`；
+   - **只有落地窗才能做成通高玻璃**。
+3. **门**：
+   - 平开门：`node scripts/doors_from_cad.mjs debug/cad_<F>.json`，取它的输出，自己只补 `id / h / mat`，**`open` 的正负号不要改**；
+   - 推拉门：`from/to/leaves/dir/travel`，`dir` 必须**平行于洞口**，`travel ≤ L·(n−1)/n`；
+   - 每个门洞都要有 `headers`。
+4. **楼梯**：
+   - 用 `type:'treads'` 逐级描出：从「上」箭头尾巴开始编号，平台和斜踏步都算一级；
+   - 写 `n / steps / rails / cut / well`，详见 `docs/cad-semantics.md §2`；
+   - 只有图上确实是标准双跑、没画踏步时，才允许用 `'u'`。
+5. **家具**：
+   - 先跑 `furn.mjs` 的 `furniturePieces()`，或读 `inserts[]`，得到候选盒子；
+   - 人工只判断类型和 `back` 朝向；
+   - 类型必须在渲染壳支持的列表里；
+   - CAD 里的人形图块删掉，车放到 `site.furniture`。
+6. **窗帘**只放在有 CAD 窗帘线、并且背后有真窗的位置。
+7. **室外 `site`**：
+   - 只建 CAD 上画了的东西；
+   - 下沉庭院 = 地下层楼板 + `site.groundHoles` + `site.retaining`；
+   - 采光井 = 地下层 `voids` + 首层 `skylights` + `groundHoles`。
+8. 跑门禁：
+   ```bash
+   node scripts/validate_white.mjs data/white.json                   # 必须 0 errors
+   node scripts/cad_check.mjs data/white.json --cad-dir debug        # 必须 0 errors；逐条处理 WARN 或说明理由
+   python3 scripts/overlay_check.py data/white.json debug/overlay_1F.png --floor 1F --cad debug/cad_1F.json
+   ```
+   看叠图时逐项核对：
+   - 蓝墙压在黑线上；
+   - 洋红家具框压在 CAD 符号上，箭头方向正确；
+   - 橙色门弧与 CAD 门弧重合；
+   - 移门箭头没有标红；
+   - 楼梯编号沿「上」箭头方向递增。
+9. 复制 `templates/`，跑 `node scripts/capture.mjs . screenshots/`，必须 0 errors。**逐张看截图后再汇报。**
+
+### Step 4｜全楼
+- 补齐所有楼层（如有电梯，补 `data.lift`），每层都过三道门禁；
+- `capture.mjs` 多层项目会额外输出：
+  - `04-explode-day.png`；
+  - 每层切层图 `05-cut-<F>.png`；
+  - 每层门全开图 `06-doors-open-<F>.png`。
+- **每一张都要看**，重点检查：
+  - 分层图里各层是否糊在一起；
+  - 每层切层里，楼梯能否看到下行梯段；
+  - 中空是否被地面盖住；
+  - 门全开时，移门是否推出洞口、平开门是否穿墙。
+
+### Step 5｜红框精修（详见 `docs/visual-refinement.md`）
+1. 先在 CAD 上找到被圈部位对应的线，再找 `white.json` 里的数据，**说清根因**；
+2. 改构建脚本，重跑三道门禁；
+3. 用同角度近景复拍：`node scripts/capture.mjs . debug/shots --jobs 'name|view=1F&doors=1&cam=x,y,z,h,az,el'`；
+4. 对照原图逐条汇报。**同类问题要全楼排查**，不只修被圈的那一处。
+
+### Step 6｜进阶
+动线小人、日/昏/夜实景切换（`graphics.js`）。
 
 ---
 
-## 3. 交付前强制自查清单
+## 3. 交付自查清单
 
-- [ ] `node scripts/validate_white.mjs data/white.json` 通过（**0 errors**）；
-- [ ] `debug/cad_overlay_*.png` 1:1 叠图已肉眼核对，**0 家具穿墙 / 0 朝向错位 / 0 漏画隔断**；
-- [ ] `meta.typology` 与实际建筑一致：**板楼/高层平层无任何脑补草坪、围墙、假山或越界园林**；
-- [ ] `node scripts/capture.mjs` 截图通过，浏览器控制台 **0 errors / 0 WebGL warnings**；
-- [ ] 直接复用 `templates/js/w/app.js` 与 `scene-builder.js` 渲染壳：无 `SphereGeometry` 圆饼树、无实墙假窗帘、门窗过梁带连续克莱因蓝帽、通顶高柜拉齐至顶板下口；
-- [ ] 界面标题与文案已按需求脱敏，无本机绝对路径泄露。
+- [ ] Step 1 盘点已获用户确认（方案、类型、层高、竖向关系）；
+- [ ] `validate_white.mjs` 0 errors，`cad_check.mjs` 0 errors，剩余 WARN 都已逐条说明；
+- [ ] 每层的 `overlay_*.png` 都已亲自看过；
+- [ ] 平开门全部来自 `doors_from_cad.mjs`；楼梯是 `treads` 并带 `cut`；家具贴合度中位数 ≥ 90%；
+- [ ] 室外每个元素都能指回 CAD 上的线，下沉庭院和采光井归属的楼层正确；
+- [ ] `capture.mjs` 0 errors，全部截图（含分层、每层切层、每层门全开）都已亲自看过；
+- [ ] 渲染壳未重写，补丁都是数据驱动的；界面文案已脱敏；
+- [ ] 所有假定（层高、无法判读的符号）都已在汇报里列出。

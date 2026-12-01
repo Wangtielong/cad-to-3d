@@ -79,6 +79,8 @@ def main():
         cad = json.load(open(args.cad, "r", encoding="utf-8"))
         ox, oy = [float(v) for v in args.origin.split(",")]
         sc = args.cad_scale
+        if cad.get("frame") == "world":          # extract_dxf_layers.py --origin/--floors output: already world metres
+            ox, oy, sc, args.flip_y = 0.0, 0.0, 1.0, False
         want = {s.strip() for s in args.cad_layers.split(",") if s.strip()}
         segs = []
         bx0, bx1 = (min(xs) - 2, max(xs) + 2) if xs else (-1e9, 1e9)
@@ -131,6 +133,53 @@ def main():
             ex = hx + math.cos(d["angleClosed"]) * d["width"]
             ez = hz + math.sin(d["angleClosed"]) * d["width"]
             ax.plot([hx, ex], [hz, ez], color="#ea580c", lw=2.2, zorder=6)
+    # 5b. Door motion: swing doors draw their OPEN leaf + swing arc (must match the CAD arc), sliding doors an arrow
+    #     per moving leaf in their travel direction (must stay inside the opening)
+    for d in F.get("doors", []):
+        k = d.get("kind")
+        if k == "swing" and d.get("hinge") and d.get("jamb"):
+            hx, hz = d["hinge"]; jx, jz = d["jamb"]
+            w = math.hypot(jx - hx, jz - hz); a0 = math.atan2(jz - hz, jx - hx)
+            a1 = a0 + math.radians(d.get("open", 95))
+            pts = [(hx + w * math.cos(a0 + (a1 - a0) * i / 16), hz + w * math.sin(a0 + (a1 - a0) * i / 16)) for i in range(17)]
+            ax.plot([p[0] for p in pts], [p[1] for p in pts], color="#ea580c", lw=1.0, ls="--", zorder=6)
+            ax.plot([hx, pts[-1][0]], [hz, pts[-1][1]], color="#ea580c", lw=1.6, zorder=6)
+        elif k == "double" and d.get("hinge") and d.get("other"):
+            (ax_, az_), (bx_, bz_) = d["hinge"], d["other"]
+            mx, mz = (ax_ + bx_) / 2, (az_ + bz_) / 2
+            for (hx, hz), sg in (((ax_, az_), 1), ((bx_, bz_), -1)):
+                w = math.hypot(mx - hx, mz - hz); a0 = math.atan2(mz - hz, mx - hx); a1 = a0 + sg * math.radians(d.get("open", 95))
+                ax.plot([hx, hx + w * math.cos(a1)], [hz, hz + w * math.sin(a1)], color="#ea580c", lw=1.6, zorder=6)
+        elif k in ("slide", "pocket") and (d.get("from") or d.get("a")):
+            a = d.get("from") or d.get("a"); b = d.get("to") or d.get("b")
+            L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
+            u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L); dr = d.get("dir") or u
+            n = d.get("leaves", d.get("panels", 2)); tr = d.get("travel", L / max(n, 1) * 0.85)
+            toEnd = dr[0] * u[0] + dr[1] * u[1] < 0
+            for i in range(n):
+                kk = (n - 1 - i) if toEnd else i
+                if n >= 2 and kk == 0:
+                    continue
+                c0 = (a[0] + u[0] * (i + 0.5) * L / n, a[1] + u[1] * (i + 0.5) * L / n)
+                mult = kk / max(1, n - 1) if n >= 2 else 1
+                ex, ez = c0[0] - dr[0] * tr * mult, c0[1] - dr[1] * tr * mult
+                ok = -0.05 <= (ex - a[0]) * u[0] + (ez - a[1]) * u[1] <= L + 0.05
+                ax.annotate("", xy=(ex, ez), xytext=c0, arrowprops=dict(arrowstyle="->", color="#ea580c" if ok else "#e11d48", lw=1.2), zorder=8)
+                if not ok:
+                    ax.plot(ex, ez, "x", color="#e11d48", ms=9, mew=2, zorder=9)
+
+    # 5c. Stairs ('treads'): step polygons numbered along the walking line (1 = first step up from this floor)
+    for st in F.get("stairs", []):
+        if st.get("type") != "treads":
+            continue
+        for s in st.get("steps", []):
+            P = s["poly"]
+            ax.add_patch(MPoly(P, closed=True, facecolor="#fde68a", edgecolor="#92400e", lw=0.5, alpha=0.6, zorder=5))
+            cx = sum(p[0] for p in P) / len(P); cz = sum(p[1] for p in P) / len(P)
+            ax.text(cx, cz, str(s["i"]), fontsize=5, ha="center", va="center", color="#7c2d12", zorder=9)
+        for line in st.get("rails", []):
+            ax.plot([p[0] for p in line], [p[1] for p in line], color="#7c2d12", lw=1.0, zorder=6)
+
     for c in F.get("curtains", []):
         ax.plot([c["a"][0], c["b"][0]], [c["a"][1], c["b"][1]], color="#9333ea", lw=1.8, ls="--", zorder=6)
 

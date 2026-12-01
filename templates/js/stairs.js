@@ -13,6 +13,7 @@
 // stair is lit evenly instead of picking up the floor bake across the void edge.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { extrude } from './geo.js';
 
 // Indexed quad strip mesh (row i to row i+1) with smooth vertex normals and guaranteed outward winding.
 // When flip=true (negative angular sweep), triangle winding is reversed so normals stay outward.
@@ -154,6 +155,54 @@ function uStair(st, y0, H) {
   return parts;
 }
 
+// 'treads': stair traced from CAD tread lines. st.steps = [{ i, poly }]: step i (1…n−1) has its walking surface at
+// y0 + i·H/n and is a solid block down to 0.15 m below the previous riser (stepped soffit). st.rails = polylines of
+// [x, z, h] (h in step units along the CAD handrail line) → continuous sloped 40 mm solid balustrade, −0.3…+0.95 m
+// around the walking line, exactly where the CAD draws the well-side handrail.
+function treadStair(st, y0, H) {
+  // returns { lower, upper }: steps ≤ st.cut (plan cut line) and the rest, so a floor-plan cut view can hide the part of
+  // the flight above the cut plane exactly like the CAD (上 arrow stops at the cut, 下 flight of the storey below shows)
+  const mk = () => ({ body: [], tread: [], proxy: [], glass: [] });
+  const lower = mk(), upper = mk(), n = st.n, rise = H / n, cut = st.cut ?? n;
+  for (const { i, poly } of st.steps) {
+    const top = y0 + i * rise;
+    // solid plaster steps (same family as the balustrade): cast + receive sun shadow and take part in GTAO, so
+    // treads, risers and soffit shade like every other white volume instead of reading as an unlit flat sheet
+    const g = extrude([poly], top - rise - 0.15, top); if (g) (i <= cut ? lower : upper).body.push(g);
+  }
+  // well-side balustrade = white stringer (hides the stepped block ends) + clear glass + slim white handrail, so the
+  // flight below stays readable through it in every plan cut (a solid 1.25 m panel hid the 下 flight completely)
+  const SL = new Soup(), SU = new Soup(), GL = new Soup(), GU = new Soup();
+  const panel = (S, ax, az, ah, bx, bz, bh, lo = -0.3, hi = 0.95, T = 0.02) => {
+    const L = Math.hypot(bx - ax, bz - az); if (L < 1e-3) return;
+    const ux = (bx - ax) / L, uz = (bz - az) / L, nx = -uz * T, nz = ux * T;
+    const ya = y0 + ah * rise, yb = y0 + bh * rise;
+    const P = (x, z, y, sgn) => [x + nx * sgn, y, z + nz * sgn];
+    const a0 = P(ax, az, ya + lo, -1), a1 = P(ax, az, ya + lo, 1), a2 = P(ax, az, ya + hi, 1), a3 = P(ax, az, ya + hi, -1);
+    const b0 = P(bx, bz, yb + lo, -1), b1 = P(bx, bz, yb + lo, 1), b2 = P(bx, bz, yb + hi, 1), b3 = P(bx, bz, yb + hi, -1);
+    S.quad(a1, b1, b2, a2, [-uz, 0, ux]); S.quad(a0, a3, b3, b0, [uz, 0, -ux]);
+    S.quad(a3, a2, b2, b3, [0, 1, 0]); S.quad(a0, b0, b1, a1, [0, -1, 0]);
+    S.quad(a0, a1, a2, a3, [-ux, 0, -uz]); S.quad(b0, b3, b2, b1, [ux, 0, uz]);
+  };
+  const rail = (S, G, ax, az, ah, bx, bz, bh) => {
+    panel(S, ax, az, ah, bx, bz, bh, -0.30, 0.06, 0.02);     // stringer
+    panel(G, ax, az, ah, bx, bz, bh, 0.06, 0.88, 0.006);     // glass
+    panel(S, ax, az, ah, bx, bz, bh, 0.88, 0.94, 0.025);     // handrail
+  };
+  for (const line of st.rails || []) for (let k = 1; k < line.length; k++) {
+    const [ax, az, ah] = line[k - 1], [bx, bz, bh] = line[k];
+    if (ah < cut && bh > cut) {
+      const t = (cut - ah) / (bh - ah), mx = ax + (bx - ax) * t, mz = az + (bz - az) * t;
+      rail(SL, GL, ax, az, ah, mx, mz, cut); rail(SU, GU, mx, mz, cut, bx, bz, bh);
+    } else if (bh <= cut) rail(SL, GL, ax, az, ah, bx, bz, bh);
+    else rail(SU, GU, ax, az, ah, bx, bz, bh);
+  }
+  for (const [S, part, key] of [[SL, lower, 'body'], [SU, upper, 'body'], [GL, lower, 'glass'], [GU, upper, 'glass']]) { const g = S.geo(); if (g) part[key].push(g); }
+  const w = st.well || [0, 0, 0, 0];
+  lower.anchor = upper.anchor = [(w[0] + w[2]) / 2, (w[1] + w[3]) / 2];
+  return { lower, upper };
+}
+
 // only position + normal (+ the night-light anchor) survive the merge; every part is non-indexed
 function prep(g, anchor) {
   if (!g) return null;
@@ -167,24 +216,33 @@ function prep(g, anchor) {
 }
 let PROXY_MAT = null;
 export function buildStairs(list, y0, H, mats) {
-  const body = [], tread = [], proxy = [];
-  for (const st of list) {
-    const p = st.type === 'u' ? uStair(st, y0, H) : helix(st, y0, H, st.type === 'art');
-    for (const [src, dst] of [[p.body, body], [p.tread, tread], [p.proxy, proxy]]) for (const g of src) { const q = prep(g, p.anchor); if (q) dst.push(q); }
-  }
   const g = new THREE.Group();
+  const up = new THREE.Group(); up.name = 'stair-upper';        // hidden in this floor's own plan-cut view (app.js)
+  const sets = [{ grp: g, body: [], tread: [], proxy: [], glass: [] }, { grp: up, body: [], tread: [], proxy: [], glass: [] }];
+  for (const st of list) {
+    const res = st.type === 'treads' ? treadStair(st, y0, H) : { lower: st.type === 'u' ? uStair(st, y0, H) : helix(st, y0, H, st.type === 'art'), upper: null };
+    [res.lower, res.upper].forEach((p, k) => {
+      if (!p) return;
+      for (const key of ['body', 'tread', 'proxy', 'glass']) for (const geo of p[key] || []) { const q = prep(geo, p.anchor); if (q) sets[k][key].push(q); }
+    });
+  }
   // smooth normals of the strips and the exact flat normals of the steps are kept (never recomputed after merging)
-  const mk = (arr, m, name, cast, recv) => {
+  const mk = (parent, arr, m, name, cast, recv) => {
     if (!arr.length) return null;
     const mesh = new THREE.Mesh(mergeGeometries(arr), m);
     mesh.name = name; mesh.castShadow = cast; mesh.receiveShadow = recv;
-    g.add(mesh); return mesh;
+    parent.add(mesh); return mesh;
   };
-  mk(body, mats.plaster, 'stair-body', true, true);
-  mk(tread, mats.tread || mats.plaster, 'stair-tread', false, false);
   if (!PROXY_MAT) PROXY_MAT = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const px = mk(proxy, PROXY_MAT, 'stair-ao-proxy', false, false);
-  if (px) { px.visible = false; px.userData.aoProxy = true; }
+  for (const S of sets) {
+    const bm = mk(S.grp, S.body, mats.plaster, 'stair-body', true, true);
+    if (bm) bm.userData.edge = 'soft';                         // nosing / riser lines: steps stay legible from any side
+    mk(S.grp, S.tread, mats.tread || mats.plaster, 'stair-tread', false, false);
+    if (mats.glass) mk(S.grp, S.glass, mats.glass, 'glass', false, false);
+    const px = mk(S.grp, S.proxy, PROXY_MAT, 'stair-ao-proxy', false, false);
+    if (px) { px.visible = false; px.userData.aoProxy = true; }
+  }
+  if (up.children.length) g.add(up);
   return g;
 }
 export function stairMaterials() {

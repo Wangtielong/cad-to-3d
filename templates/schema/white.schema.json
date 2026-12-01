@@ -3,22 +3,45 @@
   "title": "WhiteModelData",
   "description": "Project geometry schema consumed by the Three.js gallery white-model viewer (data/white.json).",
   "type": "object",
-  "required": ["meta", "levels", "floors"],
+  "required": [
+    "meta",
+    "levels",
+    "floors"
+  ],
   "properties": {
     "meta": {
       "type": "object",
-      "required": ["typology"],
+      "required": [
+        "typology"
+      ],
       "properties": {
-        "project": { "type": "string", "description": "Display project title (anonymized if requested)." },
-        "kicker": { "type": "string", "description": "Short uppercase subtitle above title." },
-        "subtitle": { "type": "string" },
-        "legend": { "type": "string" },
+        "project": {
+          "type": "string",
+          "description": "Display project title (anonymized if requested)."
+        },
+        "kicker": {
+          "type": "string",
+          "description": "Short uppercase subtitle above title."
+        },
+        "subtitle": {
+          "type": "string"
+        },
+        "legend": {
+          "type": "string"
+        },
         "typology": {
           "type": "string",
-          "enum": ["flat", "duplex", "villa"],
+          "enum": [
+            "flat",
+            "duplex",
+            "villa"
+          ],
           "description": "MANDATORY building typology. 'flat' = slab-building/high-rise apartment (forbids villa lawns/perimeter walls/boulders); 'duplex' = multi-storey apartment; 'villa' = detached villa with full site."
         },
-        "source": { "type": "string", "description": "Original CAD filename." }
+        "source": {
+          "type": "string",
+          "description": "Original CAD filename."
+        }
       }
     },
     "levels": {
@@ -30,23 +53,88 @@
       "description": "Per-storey geometry keyed by floor code (e.g. 1F or B1, 1F, 2F, 3F).",
       "additionalProperties": {
         "type": "object",
-        "required": ["slab", "inner", "walls"],
+        "required": [
+          "slab",
+          "inner",
+          "walls"
+        ],
         "properties": {
-          "slab": { "type": "array", "description": "Closed 2D polygon loops [[x,z], ...] for structural floor slabs." },
-          "inner": { "type": "array", "description": "Closed 2D loops for finished indoor floor planes & nightlight bake mask." },
-          "walls": { "type": "array", "description": "Closed 2D loops for solid structural/partition walls (never include thin glass partitions)." },
-          "low": { "type": "array", "description": "Optional half-height solid walls (1.05 m)." },
-          "platforms": { "type": "array", "description": "Optional raised platforms (地台): { rect:[x0,z0,x1,z1] | loop, h, step?:[x0,z0,x1,z1] }." },
-          "windows": { "type": "array", "description": "Silled exterior windows: { a:[x,z], b:[x,z], sill, top, t } — renders sill wall, blue-capped header, 5 cm stone sill, mullions & glazing." },
-          "glass": { "type": "array", "description": "Full-height glazing line segments [x0, z0, x1, z1]." },
-          "glassPartitions": { "type": "array", "description": "Frameless 1.2 cm bathroom/interior glass partitions [x0, z0, x1, z1, optionalH] kept separate from solid walls." },
-          "furniture": { "type": "array", "description": "Gallery furniture tuples [type, x, z, L, W, angleRad, backSign] derived from CAD via scripts/furn.mjs." },
-          "doors": { "type": "array", "description": "Articulated door specs (kind: swing | double | slide | pocket | garage)." },
-          "curtains": { "type": "array", "description": "Double-layer pleated curtain tracks { id, a, b, n, y0, y1 } — MUST match real glazing and lie inside floor.inner." },
-          "headers": { "type": "array", "description": "Solid concrete lintels above doorways and full-height sliding doors (auto-capped with Klein-blue halftone)." },
-          "rail": { "type": "array", "description": "Continuous glass balustrades (array of polylines [[x,z], ...])." },
-          "stairs": { "type": "array", "description": "Parametric stair flights & landings." },
-          "roof": { "type": "array", "description": "Optional roof polygon loops (used in multi-storey overview)." }
+          "slab": {
+            "type": "array",
+            "description": "Closed 2D polygon loops [[x,z], ...] for structural floor slabs."
+          },
+          "inner": {
+            "type": "array",
+            "description": "Closed 2D loops for finished indoor floor planes & nightlight bake mask."
+          },
+          "walls": {
+            "type": "array",
+            "description": "Closed 2D loops for solid structural/partition walls (never include thin glass partitions)."
+          },
+          "low": {
+            "type": "array",
+            "description": "Optional half-height solid walls (1.05 m)."
+          },
+          "platforms": {
+            "type": "array",
+            "description": "Optional raised platforms (地台): { rect:[x0,z0,x1,z1] | loop, h, step?:[x0,z0,x1,z1] }."
+          },
+          "windows": {
+            "type": "array",
+            "description": "Silled exterior windows: { a:[x,z], b:[x,z], sill, top, t } — renders sill wall, blue-capped header, 5 cm stone sill, mullions & glazing."
+          },
+          "glass": {
+            "type": "array",
+            "description": "Full-height glazing line segments [x0, z0, x1, z1]."
+          },
+          "glassPartitions": {
+            "type": "array",
+            "description": "Frameless 1.2 cm bathroom/interior glass partitions [x0, z0, x1, z1, optionalH] kept separate from solid walls."
+          },
+          "furniture": {
+            "type": "array",
+            "description": "Gallery furniture tuples [type, x, z, L, W, angleRad, backSign] derived from CAD via scripts/furn.mjs."
+          },
+          "doors": {
+            "type": "array",
+            "description": "Doors. swing {id, kind:'swing', hinge (CAD arc centre), jamb (closed-leaf tip IN the wall gap), open (signed deg, from scripts/doors_from_cad.mjs — never by eye), h, mat?}; double {hinge, other, open}; slide/pocket {from, to, leaves, dir (unit vector ALONG the opening = direction the opening clears, leaves stack behind the fixed leaf at the end dir points away from), travel (≤ L·(n−1)/n), h, mat}; garage {up:true}."
+          },
+          "curtains": {
+            "type": "array",
+            "description": "Double-layer pleated curtain tracks { id, a, b, n, y0, y1 } — MUST match real glazing and lie inside floor.inner."
+          },
+          "headers": {
+            "type": "array",
+            "description": "Solid concrete lintels above doorways and full-height sliding doors (auto-capped with Klein-blue halftone)."
+          },
+          "rail": {
+            "type": "array",
+            "description": "Continuous glass balustrades (array of polylines [[x,z], ...])."
+          },
+          "stairs": {
+            "type": "array",
+            "description": "Stairs. PREFERRED type 'treads' (traced from CAD tread lines): { type:'treads', n: risers per storey, steps:[{i, poly:[[x,z],...]}] (i = 1…n-1 along the walking line from this floor's 上/UP tail; landings & winders are steps), rails:[[[x,z,h],...]] (well-side handrail line, h in step units), cut: step index where the CAD 上 arrow ends (plan-cut views hide steps above it), well:[x0,z0,x1,z1] }. Generic templates 'u' / 'spiral' / 'art' only when the CAD draws no treads."
+          },
+          "roof": {
+            "type": "array",
+            "description": "Optional roof polygon loops (used in multi-storey overview)."
+          },
+          "skylights": {
+            "type": "array",
+            "description": "Horizontal glazing over light wells / walk-on glass: [x0,z0,x1,z1] at this floor level (CAD glazing grid drawn in the window layer is NOT a vertical glass wall)."
+          },
+          "trees": {
+            "type": "array",
+            "description": "Indoor / terrace planting [x,z,h,r,...] — only where the CAD planting layer draws a symbol (cad_check.mjs fails otherwise)."
+          },
+          "planters": {
+            "type": "array",
+            "description": "[x0,z0,x1,z1,h] raised beds drawn in the CAD."
+          },
+          "terrace": {
+            "type": "array",
+            "description": "Open-air floor loops on this storey (furniture allowed, no ceiling)."
+          }
         }
       }
     },
@@ -54,17 +142,61 @@
       "type": "object",
       "description": "Outdoor context. For 'flat', ONLY CAD-drawn terrace/deck/pools/planters/trees are allowed; boundary/lawn/boulders are forbidden.",
       "properties": {
-        "groundY": { "type": "number" },
-        "terrace": { "type": "array", "description": "CAD-drawn balcony or ground-floor terrace polygons." },
-        "deck": { "type": "array" },
-        "paving": { "type": "array" },
-        "pools": { "type": "array", "description": "CAD-drawn water features [x0,z0,x1,z1] or polygon loop." },
-        "planters": { "type": "array", "description": "CAD-drawn planter beds [x0,z0,x1,z1,optionalH]." },
-        "trees": { "type": "array", "description": "CAD-drawn trees ONLY: [x, z, H, W, stems] — always rendered as Style D leaf-card Oriental trees with Clearance." },
-        "shrubs": { "type": "array" },
-        "rail": { "type": "array" },
-        "boundary": { "type": "array", "description": "Villa/duplex courtyard perimeter walls ONLY (forbidden for flat)." },
-        "lawn": { "type": "array", "description": "Villa/duplex courtyard lawn polygons ONLY (forbidden for flat)." }
+        "groundY": {
+          "type": "number"
+        },
+        "terrace": {
+          "type": "array",
+          "description": "CAD-drawn balcony or ground-floor terrace polygons."
+        },
+        "deck": {
+          "type": "array"
+        },
+        "paving": {
+          "type": "array"
+        },
+        "pools": {
+          "type": "array",
+          "description": "CAD-drawn water features [x0,z0,x1,z1] or polygon loop."
+        },
+        "planters": {
+          "type": "array",
+          "description": "CAD-drawn planter beds [x0,z0,x1,z1,optionalH]."
+        },
+        "trees": {
+          "type": "array",
+          "description": "CAD-drawn trees ONLY: [x, z, H, W, stems] — always rendered as Style D leaf-card Oriental trees with Clearance."
+        },
+        "shrubs": {
+          "type": "array"
+        },
+        "rail": {
+          "type": "array"
+        },
+        "boundary": {
+          "type": "array",
+          "description": "Villa/duplex courtyard perimeter walls ONLY (forbidden for flat)."
+        },
+        "lawn": {
+          "type": "array",
+          "description": "Villa/duplex courtyard lawn polygons ONLY (forbidden for flat)."
+        },
+        "groundHoles": {
+          "type": "array",
+          "description": "Polygons cut out of the grade ground plane: sunken courts / gardens and light wells that are open to the sky. The court floor itself belongs to the basement storey slab."
+        },
+        "retaining": {
+          "type": "array",
+          "description": "[{y0, y1, loops}] below-grade retaining walls around sunken courts (CAD wall polygons), from the basement ceiling up to grade. Hidden in explode view."
+        },
+        "gradeFloor": {
+          "type": "string",
+          "description": "Storey whose floor is at grade (default: level with floor closest to 0). Site pieces ride with it in explode view."
+        },
+        "furniture": {
+          "type": "array",
+          "description": "Grounded site objects (cars from CAD car blocks) — same tuple format as floor furniture."
+        }
       }
     },
     "labels": {

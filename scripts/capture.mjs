@@ -4,7 +4,8 @@
 // and exits non-zero if ANY console error, pageerror, failed network request, or WebGL warning occurs.
 //
 // Usage:
-//   node scripts/capture.mjs <projectDir> <outDir> [--views overview-day,overview-night,top-plan]
+//   node scripts/capture.mjs <projectDir> <outDir>                     standard set (+ every plan cut, doors open)
+//   node scripts/capture.mjs <projectDir> <outDir> --jobs 'wc|view=B2&doors=1&cam=8.8,-7.2,-3,9,200,72'   close-ups
 import fs from 'fs';
 import http from 'http';
 import os from 'os';
@@ -84,7 +85,23 @@ const JOBS = [
   ['02-overview-night.png', 'view=overview&look=night&scene=all'],
   ['03-top-plan.png', 'view=top&look=day'],
 ];
-if (multiFloor) JOBS.push(['04-explode-day.png', 'view=explode&look=day']);
+if (multiFloor) {
+  JOBS.push(['04-explode-day.png', 'view=explode&look=day']);
+  // every storey's plan cut: catches walls copied to the wrong storey, stair flights hidden by balustrades, B-levels
+  // covered by grade-level site pieces — the views users actually click
+  for (const f of Object.keys(white.floors)) JOBS.push([`05-cut-${f}.png`, `view=${encodeURIComponent(f)}&look=day`]);
+  // doors open in every plan cut: sliding leaves must stay inside their openings, swings must not cross walls
+  for (const f of Object.keys(white.floors)) if ((white.floors[f].doors || []).length) JOBS.push([`06-doors-open-${f}.png`, `view=${encodeURIComponent(f)}&look=day&doors=1&labels=0`]);
+}
+// Close-ups for red-circle feedback: --jobs "name|query;name|query", query e.g. view=1F&doors=1&cam=x,y,z,h,az,el
+// (cam = target x,y,z · view height/distance h · azimuth° · elevation°). Replaces the default job list.
+const ji = args.indexOf('--jobs');
+if (ji >= 0 || process.env.JOBS) {
+  JOBS.length = 0;
+  for (const j of (ji >= 0 ? args[ji + 1] : process.env.JOBS).split(';').filter(Boolean)) {
+    const [n, q] = j.split('|'); JOBS.push([n.endsWith('.png') ? n : n + '.png', q || '']);
+  }
+}
 
 const puppeteer = loadPuppeteer();
 const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'cad-to-3d-chrome-'));

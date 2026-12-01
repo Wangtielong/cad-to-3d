@@ -169,7 +169,13 @@ siteM.lawn.map.repeat.set(0.5, 0.5);
 
 // ---------- build site & floors ----------
 const site = buildGenericSite(data, siteM);
-scene.add(site.closed, site.common, site.veg);
+scene.add(site.closed, site.pit, site.common, site.veg);
+site.pit.visible = false;
+// explode: grade-level site pieces ride with 1F (otherwise they sit on top of the lifted B2/B1); below-grade retaining hides
+const siteRetaining = site.common.children.filter(m => m.name === 'retaining');
+// grade storey = the one whose finished floor is nearest to 0 (1F / G / 首层), or data.site.gradeFloor if given
+const GRADE = data.site?.gradeFloor || Object.keys(data.levels).reduce((a, b) => Math.abs(data.levels[b].floor) < Math.abs(data.levels[a].floor) ? b : a);
+const syncSite = () => { const y = floors[GRADE] ? floors[GRADE].offset : 0; site.common.position.y = y; site.veg.position.y = y; };
 
 const floors = {};
 const labelsByFloor = {};
@@ -285,7 +291,13 @@ const _v = new THREE.Vector3();
 function placeLabels() {
   for (const L of labelEls) {
     const fl = floors[L.f];
-    if (!showLabels || (fl && fl.a.floor < 0.4)) { L.el.style.display = 'none'; continue; }
+    // In multi-storey overview/top, hide stacked interior labels so exterior reads crisp;
+    // in single-floor cut, show ONLY the active floor's labels; in explode, show all floors cleanly!
+    const viewAllows = !MULTI
+      || curView === 'explode'
+      || (ORDER.includes(curView) && L.f === curView)
+      || (curView === 'top' && L.f === ORDER[ORDER.length - 1]);
+    if (!showLabels || !viewAllows || (fl && fl.a.floor < 0.4)) { L.el.style.display = 'none'; continue; }
     _v.set(L.p.x, L.p.y + (fl?.offset || 0), L.p.z).project(camera);
     if (_v.z > 1) { L.el.style.display = 'none'; continue; }
     L.el.style.display = '';
@@ -346,9 +358,19 @@ function applyViewMode(v, instant = false) {
   document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x.dataset.view === v));
   if (MULTI) {
     const idx = ORDER.indexOf(v);
+    const minSlab = Math.min(...ORDER.map(k => data.levels[k].slab0 ?? data.levels[k].floor));
+    const liftBase = Math.max(0, -minSlab + 0.25); // lift B2/B1 cleanly above ground plane during explode!
+    const isSub = idx >= 0 && data.levels[v].floor < -0.1;
+    const solid = isSub || v === 'explode';                 // explode / basement cut: plain ground, no court openings
+    site.closed.visible = !solid; site.pit.visible = solid;
+    // basement cut: drop the solid ground below the lowest slab so voids / double-height spaces read through
+    site.pit.position.y = isSub ? (minSlab - 0.05) - (data.site?.groundY ?? -0.15) : 0;
+    site.common.visible = !isSub;
+    site.veg.visible = !isSub;
+    for (const m of siteRetaining) m.visible = v !== 'explode';
     ORDER.forEach((f, i) => {
       const fl = floors[f];
-      if (v === 'explode') { fl.targetOffset = i * 4.2; fl.t = { floor: 1, roof: 0, cap: 1 }; }
+      if (v === 'explode') { fl.targetOffset = liftBase + i * 3.8; fl.t = { floor: 1, roof: 0, cap: 1 }; }
       else if (idx >= 0) { fl.targetOffset = 0; fl.t = { floor: i <= idx ? 1 : 0, roof: 0, cap: i === idx ? 1 : 0 }; }
       else { fl.targetOffset = 0; fl.t = { floor: 1, roof: v === 'top' ? 0 : 1, cap: v === 'top' ? 1 : 0 }; }
       if (instant) {
@@ -361,8 +383,11 @@ function applyViewMode(v, instant = false) {
         fl.cap.visible = fl.a.cap > 0.01;
       }
     });
+    if (instant) syncSite();
   }
-  const camTarget = VIEWS[v] || VIEWS.overview;
+  // plan-cut views: hide the active floor's flight above its cut line (as drawn in the CAD floor plan)
+  if (MULTI) ORDER.forEach((f, i) => { floors[f].group.traverse(o => { if (o.name === 'stair-upper') o.visible = !(ORDER.indexOf(v) === i); }); });
+  const camTarget = (instant && Q.has('cam') && Q.has('view')) ? VIEWS.custom : (VIEWS[v] || VIEWS.overview);   // ?view=…&cam=… close-ups
   if (instant) place(camTarget); else fly(camTarget, 1.3);
   markShadows(); needs = true;
 }
@@ -507,14 +532,17 @@ function stepFloors(dt) {
     fl.roof.visible = fl.a.roof > 0.01;
     fl.cap.visible = fl.a.cap > 0.01;
   }
+  syncSite();
   return moving;
 }
 
 function renderOnce(dt = 1 / 60) {
   let moving = stepLook();
   if (stepRig(dt)) moving = true;
-  if (stepFloors(dt)) moving = true;
-  if (comps.step(dt)) moving = true;
+  // floors sliding / fading, doors, curtains and the lift all change what casts shadows: keep the shadow map live while
+  // they move and refresh it once more when they settle (it is otherwise frozen: shadowMap.autoUpdate = false)
+  if (stepFloors(dt)) { moving = true; shadowDirty = Math.max(shadowDirty, 2); }
+  if (comps.step(dt)) { moving = true; shadowDirty = Math.max(shadowDirty, 2); }
   if (controls.update()) moving = true;
   if (shadowDirty > 0) { renderer.shadowMap.needsUpdate = true; shadowDirty--; needs = true; }
   if (moving) { needs = true; idleUntil = performance.now() + 450; }

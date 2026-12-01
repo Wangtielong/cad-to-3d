@@ -97,11 +97,12 @@ function buildDoor(d, M, parent, floor, floorY = 0) {
       parent.add(G); groups.push({ G, base, moving, mult });
     };
     if (leavesN >= 2 && !d.up) {
-      const pw = L / leavesN;
+      // leaves translate by −dir and stack behind the fixed leaf at that end of the opening, so they never leave it
+      const pw = L / leavesN, toEnd = dir[0] * u[0] + dir[1] * u[1] < 0, last = leavesN - 1;
       for (let i = 0; i < leavesN; i++) {
-        const moving = i > 0;
-        const off = (i % 2 ? 0.048 : 0);
-        make(i * pw - (i > 0 ? 0.015 : 0), pw + 0.015, off, moving, i / Math.max(1, leavesN - 1));
+        const k = toEnd ? last - i : i;                       // k = steps away from the fixed leaf
+        const off = (k % 2 ? 0.048 : 0);
+        make(i * pw - (i > 0 ? 0.015 : 0), pw + 0.015, off, k > 0, k / Math.max(1, last));
       }
     } else {
       make(0, L, 0, true, 1);
@@ -305,10 +306,14 @@ export function buildComponents({ data, floors, site, siteM, scene, order }) {
   if (data.lift && ORDER.length > 1) {
     LM = liftMaterials();
     cab = buildCab(LM);
+    if (data.lift.rotY) cab.g.rotation.y = data.lift.rotY;
     scene.add(cab.g);
     landings = {};
     for (const f of ORDER) {
-      landings[f] = buildLanding(f, data.levels[f], LM, floors[f].M, floors[f].comps, floors[f].cap, data.lift.opening);
+      const lg = new THREE.Group();
+      if (data.lift.rotY) lg.rotation.y = data.lift.rotY;
+      floors[f].comps.add(lg);
+      landings[f] = buildLanding(f, data.levels[f], LM, floors[f].M, lg, floors[f].cap, data.lift.opening);
       nHeaders++;
     }
     const startIdx = Math.max(0, ORDER.indexOf('1F'));

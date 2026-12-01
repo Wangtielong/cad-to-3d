@@ -1,16 +1,34 @@
 #!/usr/bin/env python3
 """
-Cross-platform AutoCAD DXF layer, vector & room-text extractor.
+Robust AutoCAD DXF → per-floor JSON extractor (layers, arcs, circles, texts, block inserts).
 Requires: pip install ezdxf
 
-Usage:
-  python3 scripts/extract_dxf_layers.py input.dxf output.json [--scale 0.001] [--clip x0,y0,x1,y1]
+Why not ezdxf.virtual_entities()? On real-world drawings with anonymous dynamic blocks (*U…) it can apply the insert
+offset twice and throw whole door / furniture blocks ~1 km away. A bbox clip then drops them SILENTLY (627.dwg lost
+~40 % of its door arcs and furniture this way). This script walks nested INSERTs with explicit matrices
+(base point → scale → rotation → insert point → OCS mirror → parent) and reports anything that lands far from its
+parent block, so a loss can never be silent again.
 
-Notes:
-  - Default scale 0.001 converts architectural millimetres -> metres.
-  - Recursively expands INSERT blocks (handling layer "0" inheritance properly).
-  - Supports --clip (in raw DXF units) to isolate a single plan when modelspace holds multiple copies.
-  - Outputs layers + room texts in a unified JSON structure.
+Usage
+  # one plan, raw DXF coords × scale (legacy output, Y not flipped)
+  python3 scripts/extract_dxf_layers.py in.dxf out.json [--scale 0.001] [--clip x0,y0,x1,y1]
+  # one plan in WORLD frame (+X east, +Z south, metres, origin at --origin): preferred
+  python3 scripts/extract_dxf_layers.py in.dxf debug/cad_1F.json --clip x0,y0,x1,y1 --origin ox,oy
+  # several storeys drawn side by side in one modelspace (typical DWG): one JSON per floor, all in world frame
+  python3 scripts/extract_dxf_layers.py in.dxf debug/ --floors floors.json
+      floors.json = { "B1": [x0, y0, x1, y1, ox, oy], "1F": [...], ... }   (raw DXF units; ox, oy = shared datum,
+      e.g. the lift-shaft centre, which must be the SAME physical point on every storey)
+  # first look at an unknown DWG/DXF: list text clusters + extents to find the plans and the duplicated schemes
+  python3 scripts/extract_dxf_layers.py in.dxf --survey
+
+World-frame output (frame = "world"):
+  layers[name].s : [[x0, z0, x1, z1], ...]   line segments (arcs / circles / polylines / splines flattened)
+  arcs           : [{layer, c:[x,z], r, p0:[x,z], p1:[x,z]}]   swing-door arcs: c = hinge, r = leaf width
+  circles        : [{layer, c:[x,z], r}]                         planting, round tables, columns
+  texts          : [{text, x, z, layer}]                         room names, 上/下/UP/DN stair arrows, levels
+  inserts        : [{layer, name, rot, corners:[[x,z]×4]}]       top-level blocks with oriented bbox (people, cars,
+                                                                 furniture symbols — check names before modelling!)
+  stats          : per-layer segment counts + far-flung entity count
 """
 import argparse
 import json
@@ -19,124 +37,244 @@ import re
 import sys
 from collections import defaultdict
 
-
-def sample_arc(cx, cy, r, a0_deg, a1_deg, steps=12):
-    a0 = math.radians(a0_deg)
-    a1 = math.radians(a1_deg)
-    if a1 < a0:
-        a1 += math.tau
-    pts = []
-    for i in range(steps + 1):
-        a = a0 + (a1 - a0) * i / steps
-        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-    return pts
+try:
+    import ezdxf
+    from ezdxf.math import Matrix44, Vec3
+except ImportError:
+    print("Error: ezdxf is required. Install with: pip install ezdxf", file=sys.stderr)
+    sys.exit(1)
 
 
 def clean_mtext(s):
     s = re.sub(r"\\P", " ", s)
     s = re.sub(r"\\[A-Za-z][^;]*;", "", s)
-    s = s.replace("{", "").replace("}", "")
-    return s.strip()
+    return s.replace("{", "").replace("}", "").strip()
+
+
+def arc_pts(cx, cy, r, a0, a1, n):
+    if a1 < a0:
+        a1 += 360
+    return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)),
+             cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+
+
+MIRROR_OCS = Matrix44.scale(-1, 1, -1)    # OCS with extrusion (0,0,-1): x → −x (mirrored blocks / arcs)
+
+
+def ocs_of(e):
+    try:
+        return MIRROR_OCS if e.dxf.hasattr("extrusion") and e.dxf.extrusion.z < 0 else None
+    except Exception:
+        return None
+
+
+class Floor:
+    def __init__(self, name, box, origin, scale, world):
+        self.name, self.box, self.origin, self.scale, self.world = name, box, origin, scale, world
+        self.layers = defaultdict(lambda: {"s": []})
+        self.arcs, self.circles, self.texts, self.inserts = [], [], [], []
+
+    def inside(self, x, y, pad=0.0):
+        x0, y0, x1, y1 = self.box
+        return x0 - pad <= x <= x1 + pad and y0 - pad <= y <= y1 + pad
+
+    def W(self, x, y):
+        s = self.scale
+        if self.world:
+            ox, oy = self.origin
+            return [round((x - ox) * s, 4), round(-(y - oy) * s, 4)]
+        return [round(x * s, 4), round(y * s, 4)]
+
+    def dump(self):
+        d = {"frame": "world" if self.world else "raw", "scale": self.scale, "layers": dict(self.layers),
+             "arcs": self.arcs, "circles": self.circles, "texts": self.texts, "inserts": self.inserts}
+        if not self.world:
+            d["box"] = [v * self.scale for v in self.box]
+        d["stats"] = {k: len(v["s"]) for k, v in sorted(self.layers.items(), key=lambda kv: -len(kv[1]["s"]))}
+        return d
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Extract DXF vector geometry & text grouped by layer")
-    parser.add_argument("dxf", help="Input DXF path")
-    parser.add_argument("out", help="Output JSON path")
-    parser.add_argument("--scale", type=float, default=0.001, help="Unit scale to metres (default: 0.001 for mm)")
-    parser.add_argument("--clip", default=None, help="Optional raw DXF bbox filter x0,y0,x1,y1")
-    args = parser.parse_args()
+    ap = argparse.ArgumentParser(description="Extract DXF geometry per floor (robust nested-block transforms)")
+    ap.add_argument("dxf")
+    ap.add_argument("out", nargs="?", help="output JSON (single plan) or directory (--floors)")
+    ap.add_argument("--scale", type=float, default=0.001, help="DXF unit → metres (0.001 for mm drawings)")
+    ap.add_argument("--clip", default=None, help="raw DXF bbox x0,y0,x1,y1 of the ONE plan to extract")
+    ap.add_argument("--origin", default=None, help="raw DXF point ox,oy → world (0,0); enables world frame")
+    ap.add_argument("--floors", default=None, help="JSON {floor: [x0,y0,x1,y1,ox,oy]} → <out>/cad_<floor>.json")
+    ap.add_argument("--survey", action="store_true", help="print extents + text clusters, write nothing")
+    ap.add_argument("--max-depth", type=int, default=8)
+    a = ap.parse_args()
 
-    try:
-        import ezdxf
-    except ImportError:
-        print("Error: ezdxf is required. Install with: pip install ezdxf", file=sys.stderr)
-        sys.exit(1)
-
-    clip = [float(v) for v in args.clip.split(",")] if args.clip else None
-    doc = ezdxf.readfile(args.dxf)
+    doc = ezdxf.readfile(a.dxf)
     msp = doc.modelspace()
-    sc = args.scale
-    layers = defaultdict(lambda: {"s": [], "f": [], "p": []})
-    texts = []
-    xs, ys = [], []
 
-    def in_clip(x1, y1, x2, y2):
-        if not clip:
-            return True
-        cx0, cy0, cx1, cy1 = clip
-        return not (max(x1, x2) < cx0 or min(x1, x2) > cx1 or max(y1, y2) < cy0 or min(y1, y2) > cy1)
-
-    def add_seg(layer, x1, y1, x2, y2):
-        if not in_clip(x1, y1, x2, y2):
-            return
-        ax, ay, bx, by = round(x1 * sc, 4), round(y1 * sc, 4), round(x2 * sc, 4), round(y2 * sc, 4)
-        layers[layer]["s"].append([ax, ay, bx, by])
-        xs.extend([ax, bx])
-        ys.extend([ay, by])
-
-    def handle_entity(e, fallback_layer=None, depth=0):
-        if depth > 6:
-            return
-        own_layer = e.dxf.layer if e.dxf.hasattr("layer") else "0"
-        layer = fallback_layer if (own_layer == "0" and fallback_layer) else own_layer
-        t = e.dxftype()
-        if t == "LINE":
-            add_seg(layer, e.dxf.start.x, e.dxf.start.y, e.dxf.end.x, e.dxf.end.y)
-        elif t == "LWPOLYLINE":
-            pts = list(e.get_points("xy"))
-            if len(pts) >= 2:
-                for i in range(len(pts) - 1):
-                    add_seg(layer, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
-                if e.closed:
-                    add_seg(layer, pts[-1][0], pts[-1][1], pts[0][0], pts[0][1])
-                    if all(in_clip(p[0], p[1], p[0], p[1]) for p in pts):
-                        flat = [round(v * sc, 4) for p in pts + [pts[0]] for v in p]
-                        layers[layer]["p"].append(flat)
-        elif t == "POLYLINE":
-            pts = [(v.dxf.location.x, v.dxf.location.y) for v in e.vertices]
-            if len(pts) >= 2:
-                for i in range(len(pts) - 1):
-                    add_seg(layer, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
-                if e.is_closed:
-                    add_seg(layer, pts[-1][0], pts[-1][1], pts[0][0], pts[0][1])
-        elif t == "ARC":
-            pts = sample_arc(e.dxf.center.x, e.dxf.center.y, e.dxf.radius, e.dxf.start_angle, e.dxf.end_angle)
-            for i in range(len(pts) - 1):
-                add_seg(layer, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
-        elif t == "CIRCLE":
-            pts = sample_arc(e.dxf.center.x, e.dxf.center.y, e.dxf.radius, 0, 360, steps=24)
-            for i in range(len(pts) - 1):
-                add_seg(layer, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
-        elif t == "TEXT":
-            tx, ty = e.dxf.insert.x, e.dxf.insert.y
-            if in_clip(tx, ty, tx, ty):
-                txt = (e.dxf.text or "").strip()
-                if txt:
-                    texts.append({"text": txt, "x": round(tx * sc, 4), "y": round(ty * sc, 4), "layer": layer})
-        elif t == "MTEXT":
-            tx, ty = e.dxf.insert.x, e.dxf.insert.y
-            if in_clip(tx, ty, tx, ty):
-                txt = clean_mtext(e.text or "")
-                if txt:
-                    texts.append({"text": txt, "x": round(tx * sc, 4), "y": round(ty * sc, 4), "layer": layer})
-        elif t == "INSERT":
+    if a.survey:
+        xs, ys, texts = [], [], []
+        for e in msp:
             try:
-                for ve in e.virtual_entities():
-                    handle_entity(ve, fallback_layer=layer, depth=depth + 1)
+                if e.dxftype() in ("TEXT", "MTEXT"):
+                    p = e.dxf.insert
+                    t = e.dxf.text if e.dxftype() == "TEXT" else e.plain_text()
+                    if t and t.strip():
+                        texts.append((p.x, p.y, t.strip()[:24]))
+                if e.dxftype() == "INSERT" or e.dxftype() == "LINE":
+                    p = e.dxf.insert if e.dxftype() == "INSERT" else e.dxf.start
+                    xs.append(p.x); ys.append(p.y)
             except Exception:
                 pass
+        if xs:
+            print(f"extents x {min(xs):.0f}..{max(xs):.0f}  y {min(ys):.0f}..{max(ys):.0f}")
+        # coarse 10 m clusters of text → where the plans are; repeated room names = duplicated schemes / floors
+        cl = defaultdict(list)
+        for x, y, t in texts:
+            cl[(int(x // 10000), int(y // 10000))].append(t)
+        for (i, j), ts in sorted(cl.items(), key=lambda kv: (-kv[0][1], kv[0][0])):
+            print(f"  cell x≈{i * 10}–{i * 10 + 10} m, y≈{j * 10}–{j * 10 + 10} m: {len(ts):3d} texts  {' / '.join(ts[:8])}")
+        print("→ pick ONE plan per storey, write floors.json, check every storey uses the same datum (lift / stair core).")
+        return
 
-    for entity in msp:
-        handle_entity(entity)
+    if not a.out:
+        ap.error("out is required")
+    floors = []
+    if a.floors:
+        spec = json.load(open(a.floors, encoding="utf-8"))
+        for name, v in spec.items():
+            floors.append(Floor(name, v[:4], v[4:6], a.scale, True))
+    else:
+        box = [float(v) for v in a.clip.split(",")] if a.clip else [-1e18, -1e18, 1e18, 1e18]
+        origin = [float(v) for v in a.origin.split(",")] if a.origin else None
+        floors.append(Floor("plan", box, origin, a.scale, origin is not None))
 
-    box = [min(xs), min(ys), max(xs), max(ys)] if xs else [0, 0, 0, 0]
-    with open(args.out, "w", encoding="utf-8") as f:
-        json.dump({"box": box, "scale": sc, "layers": dict(layers), "texts": texts}, f, ensure_ascii=False)
+    far = defaultdict(int)          # entities from a block inserted inside a floor box that landed > 20 m outside it
 
-    print(f"Extracted {len(layers)} DXF layers, {len(texts)} texts -> {args.out}")
-    for name, data in sorted(layers.items(), key=lambda kv: len(kv[1]["s"]), reverse=True)[:25]:
-        print(f"  {name}: {len(data['s'])} segments")
+    def floor_at(x, y):
+        for F in floors:
+            if F.inside(x, y):
+                return F
+        return None
+
+    def seg(F, lay, p, q):
+        F.layers[lay]["s"].append(F.W(p.x, p.y) + F.W(q.x, q.y))
+
+    def emit(e, m, inh, depth, owner):
+        t = e.dxftype()
+        lay = e.dxf.layer if e.dxf.hasattr("layer") else "0"
+        if lay == "0" and inh:
+            lay = inh
+        # OCS (extrusion 0,0,−1 = mirrored) applies only to planar entities; LINE / MTEXT / ELLIPSE / SPLINE are WCS
+        oc = ocs_of(e) if t in ("ARC", "CIRCLE", "LWPOLYLINE", "POLYLINE", "INSERT", "TEXT") else None
+        mm = (oc @ m) if oc is not None else m
+        T = lambda x, y, z=0.0: mm.transform(Vec3(x, y, z))
+
+        def place(pts):
+            """route each segment to the floor box holding either end (segments outside every box are dropped);
+            flag pieces of a block that ended up far from where the block was inserted"""
+            hit = None
+            for i in range(len(pts) - 1):
+                p, q = pts[i], pts[i + 1]
+                F = floor_at(p.x, p.y) or floor_at(q.x, q.y)
+                if F is None:
+                    if owner is not None and not owner.inside(p.x, p.y, 20.0 / a.scale):
+                        far[lay] += 1
+                    continue
+                seg(F, lay, p, q)
+                hit = hit or F
+            return hit
+
+        if t == "LINE":
+            place([T(e.dxf.start.x, e.dxf.start.y), T(e.dxf.end.x, e.dxf.end.y)])
+        elif t in ("LWPOLYLINE", "POLYLINE"):
+            try:
+                if t == "LWPOLYLINE":
+                    pts = [T(p[0], p[1]) for p in e.get_points("xy")]
+                    closed = e.closed
+                else:
+                    pts = [T(v.dxf.location.x, v.dxf.location.y) for v in e.vertices]
+                    closed = e.is_closed
+            except Exception:
+                return
+            if len(pts) >= 2:
+                place(pts + ([pts[0]] if closed and len(pts) > 2 else []))
+        elif t in ("ARC", "CIRCLE"):
+            cx, cy, r = e.dxf.center.x, e.dxf.center.y, e.dxf.radius
+            a0, a1 = (e.dxf.start_angle, e.dxf.end_angle) if t == "ARC" else (0, 360)
+            pts = [T(*p) for p in arc_pts(cx, cy, r, a0, a1, 12 if t == "ARC" else 24)]
+            F = place(pts)
+            C = T(cx, cy)
+            F = F or floor_at(C.x, C.y)
+            if F:
+                R = (T(cx + r, cy) - C).magnitude * F.scale
+                if t == "ARC":
+                    F.arcs.append({"layer": lay, "c": F.W(C.x, C.y), "r": round(R, 4),
+                                   "p0": F.W(pts[0].x, pts[0].y), "p1": F.W(pts[-1].x, pts[-1].y)})
+                else:
+                    F.circles.append({"layer": lay, "c": F.W(C.x, C.y), "r": round(R, 4)})
+        elif t in ("ELLIPSE", "SPLINE"):
+            try:
+                pts = [m.transform(Vec3(p)) for p in e.flattening(0.01 / max(a.scale, 1e-9))]
+            except Exception:
+                return
+            if len(pts) >= 2:
+                place(pts)
+        elif t in ("TEXT", "MTEXT", "ATTRIB"):
+            P = T(e.dxf.insert.x, e.dxf.insert.y)
+            F = floor_at(P.x, P.y)
+            if F:
+                s = e.plain_text() if t == "MTEXT" else e.dxf.text
+                s = clean_mtext(s or "")
+                if s:
+                    x, z = F.W(P.x, P.y)
+                    F.texts.append({"text": s, "x": x, "z": z, "layer": lay})
+        elif t == "INSERT" and depth < a.max_depth:
+            try:
+                blk = doc.blocks[e.dxf.name]
+            except Exception:
+                return
+            bp = blk.block.dxf.base_point
+            loc = (Matrix44.translate(-bp.x, -bp.y, -bp.z)
+                   @ Matrix44.scale(e.dxf.get("xscale", 1), e.dxf.get("yscale", 1), e.dxf.get("zscale", 1))
+                   @ Matrix44.z_rotate(math.radians(e.dxf.get("rotation", 0)))
+                   @ Matrix44.translate(e.dxf.insert.x, e.dxf.insert.y, e.dxf.insert.z))
+            if oc is not None:
+                loc = loc @ oc
+            M2 = loc @ m
+            P = M2.transform(Vec3(bp.x, bp.y, bp.z))
+            F = floor_at(P.x, P.y)
+            if depth == 0 and F:
+                try:
+                    from ezdxf import bbox as ebbox
+                    bb = ebbox.extents(blk, fast=True)
+                    if bb.has_data:
+                        (x0, y0, _), (x1, y1, _) = bb.extmin, bb.extmax
+                        cs = [M2.transform(Vec3(px, py, 0)) for px, py in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+                        F.inserts.append({"layer": lay, "name": e.dxf.name, "rot": round(e.dxf.get("rotation", 0), 2),
+                                          "corners": [F.W(c.x, c.y) for c in cs]})
+                except Exception:
+                    pass
+            for ch in blk:
+                emit(ch, M2, lay, depth + 1, owner or F)
+            for att in getattr(e, "attribs", []):
+                emit(att, m, lay, depth + 1, owner or F)
+
+    for e in msp:
+        emit(e, Matrix44(), None, 0, None)
+
+    import os
+    for F in floors:
+        path = a.out if not a.floors else os.path.join(a.out, f"cad_{F.name}.json")
+        if a.floors:
+            os.makedirs(a.out, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(F.dump(), f, ensure_ascii=False)
+        top = sorted(F.layers.items(), key=lambda kv: -len(kv[1]["s"]))[:14]
+        print(f"[{F.name}] → {path}: {len(F.layers)} layers, {len(F.arcs)} arcs, {len(F.circles)} circles, "
+              f"{len(F.texts)} texts, {len(F.inserts)} blocks")
+        for name, d in top:
+            print(f"    {name}: {len(d['s'])}")
+    if far:
+        print("WARNING: block contents landed > 20 m away from their insert point (broken block transform):",
+              dict(far), file=sys.stderr)
 
 
 if __name__ == "__main__":

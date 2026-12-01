@@ -6,6 +6,9 @@
 //      villa perimeter walls, wrap-around lawns, boulders, or out-of-CAD gardens!
 //   3. Spatial sanity: furniture inside floor.inner or declared terrace/deck; curtains backed by real glazing;
 //      doors matched by headers; zero degenerate loops; multi-storey vertical continuity.
+//   4. Structure: furniture types the viewer knows, sliding doors that stay inside their opening, stair data
+//      (treads numbering / cut / rails), windows vs full-height glass, villa site entries.
+// It checks the JSON against ITSELF only. Agreement with the drawing is checked by scripts/cad_check.mjs — run both.
 //
 // Usage: node scripts/validate_white.mjs <path/to/data/white.json>
 import fs from 'fs';
@@ -219,6 +222,57 @@ for (const f of floorKeys) {
       }
     }
   }
+}
+
+// 4. Typology-independent structure checks (these failures passed silently before: doors sliding out of their
+//    opening, template stairs, unknown furniture types rendered as anonymous boxes, villa gardens without CAD backing)
+const FURN_TYPES = new Set(['arcSofa', 'armchair', 'bed', 'car', 'chair', 'coffee', 'console', 'fireplace', 'lounger', 'low', 'night',
+  'ovalTub', 'pouf', 'roundCoffee', 'roundDining', 'roundRug', 'roundTable', 'rug', 'sanitary', 'seat', 'sectional', 'shower',
+  'snooker', 'sofa', 'table', 'tall', 'tank', 'toilet', 'tub', 'vanity']);
+const STAIR_TYPES = new Set(['treads', 'u', 'spiral', 'art']);
+const orderedFloors = Object.keys(data.levels || {}).sort((a, b) => data.levels[a].floor - data.levels[b].floor);
+for (const f of floorKeys) {
+  const F = data.floors[f];
+  (F.furniture || []).forEach((it, i) => {
+    if (!Array.isArray(it) || it.length < 6) { err(`Floor "${f}".furniture[${i}] must be [type, x, z, L, W, angle, back?].`); return; }
+    if (!FURN_TYPES.has(it[0])) err(`Floor "${f}".furniture[${i}] unknown type "${it[0]}" (renders as a plain box). Use one of: ${[...FURN_TYPES].join(', ')}.`);
+    if (!(it[3] > 0.05 && it[4] > 0.05 && it[3] < 12 && it[4] < 12)) err(`Floor "${f}".furniture[${i}] ${it[0]} has implausible size ${it[3]}×${it[4]} m.`);
+  });
+  for (const d of F.doors || []) {
+    const id = d.id || '?';
+    if (!['swing', 'double', 'slide', 'pocket', 'garage'].includes(d.kind)) err(`Floor "${f}" door "${id}" unknown kind "${d.kind}".`);
+    if (d.kind === 'swing' && !(d.hinge && (d.jamb || (d.width !== undefined && d.angleClosed !== undefined)))) err(`Floor "${f}" swing door "${id}" needs hinge + jamb (CAD arc centre + closed-leaf end).`);
+    if (d.kind === 'double' && !(d.hinge && d.other)) err(`Floor "${f}" double door "${id}" needs hinge + other (the two hinge points).`);
+    if ((d.kind === 'slide' || d.kind === 'pocket' || d.kind === 'garage') && !d.up) {
+      const a = d.from || d.a, b = d.to || d.b;
+      if (!a || !b) { err(`Floor "${f}" sliding door "${id}" needs from/to.`); continue; }
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]), u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L], dir = d.dir || u;
+      const dl = Math.hypot(dir[0], dir[1]) || 1, along = Math.abs(dir[0] * u[0] + dir[1] * u[1]) / dl;
+      if (along < 0.98) err(`Floor "${f}" sliding door "${id}": dir [${dir}] is not parallel to its opening — the leaves would slide through the wall.`);
+      const n = d.leaves || d.panels || 2;
+      if (n >= 2 && d.travel !== undefined && d.travel > L * (n - 1) / n + 0.05) err(`Floor "${f}" sliding door "${id}": travel ${d.travel} m exceeds the ${(L * (n - 1) / n).toFixed(2)} m stacking space — leaves would leave the opening.`);
+      if (d.kind === 'pocket' && n === 1 && d.travel !== undefined && d.travel > L + 0.05) err(`Floor "${f}" pocket door "${id}": travel ${d.travel} m > opening ${L.toFixed(2)} m.`);
+    }
+  }
+  const isTop = orderedFloors.indexOf(f) === orderedFloors.length - 1;
+  for (const st of F.stairs || []) {
+    if (!STAIR_TYPES.has(st.type)) { err(`Floor "${f}" stair type "${st.type}" unknown (treads | u | spiral | art).`); continue; }
+    if (st.type === 'treads') {
+      if (!(st.n >= 3)) err(`Floor "${f}" treads stair needs n (risers per storey).`);
+      const idx = (st.steps || []).map(s => s.i);
+      for (let i = 1; i < st.n; i++) if (!idx.includes(i)) err(`Floor "${f}" treads stair: step ${i} missing (number steps 1…n−1 along the walking line; landings and winders count as steps).`);
+      (st.steps || []).forEach(s => { if (!Array.isArray(s.poly) || s.poly.length < 3 || Math.abs(area(s.poly)) < 0.02) err(`Floor "${f}" treads stair step ${s.i}: degenerate polygon.`); });
+      if (st.cut === undefined) warn(`Floor "${f}" treads stair has no "cut" (step index where the CAD 上 arrow stops): plan-cut views will show the whole flight.`);
+      if (!(st.rails || []).length) warn(`Floor "${f}" treads stair has no well-side rails (CAD handrail line, [x, z, h-in-steps]).`);
+    } else warn(`Floor "${f}" stair type "${st.type}" is a generic template. If the CAD draws individual treads, rebuild it as type "treads" (see docs/cad-semantics.md §Stairs).`);
+    if (isTop && st.type === 'treads') warn(`Floor "${f}" is the top storey but declares a stair going up — check the CAD (top floors usually only show the 下 flight arriving).`);
+  }
+  if ((F.glass || []).length >= 4 && !(F.windows || []).length) warn(`Floor "${f}": ${F.glass.length} full-height glass runs and no windows[] — real windows need sill/top (CAD window symbols with a wall below are NOT full-height glass).`);
+}
+if (S && typology !== 'flat') {
+  if (S.lawn?.length || S.trees?.length || S.shrubs?.length) warn(`site declares ${S.lawn?.length || 0} lawn / ${S.trees?.length || 0} trees / ${S.shrubs?.length || 0} shrubs: villas are NOT exempt from "no CAD, no model" — run scripts/cad_check.mjs, it fails on planting without a CAD symbol.`);
+  for (const r of S.retaining || []) if (!(r.loops?.length && r.y1 > r.y0)) err('site.retaining entries need { y0 < y1, loops }.');
+  for (const [i, H] of (S.groundHoles || []).entries()) if (!Array.isArray(H) || H.length < 3) err(`site.groundHoles[${i}] must be a polygon.`);
 }
 
 console.log(`=== validate_white.mjs: ${file} ===`);

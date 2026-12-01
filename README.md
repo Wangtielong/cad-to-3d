@@ -32,7 +32,8 @@
 
 - **纯 CAD 矢量直出（零手猜）**：内置 5 cm 栅格形态学墙体提取（`scripts/grid.mjs`）与 4 cm 家具 OBB 自动提取（`scripts/furn.mjs`），支持矢量 PDF、DXF 与 DWG 裁剪转码；
 - **建筑类型硬防呆（Typology Gate）**：原生区分 `flat`（板楼/高层平层）、`duplex`（复式/跃层）与 `villa`（独栋别墅），自动校验并杜绝给板楼平层瞎加别墅草坪/围墙/大园林；
-- **1:1 叠图 + 自动化硬门禁**：内置 `scripts/validate_white.mjs`（越界/假窗帘/类型违规自动拦截）、`scripts/overlay_check.py`（CAD 底图叠加 3D 平面核对）与 `scripts/capture.mjs`（无头 Chrome 零报错自动截图）；
+- **1:1 叠图 + 三道自动化硬门禁**：`scripts/validate_white.mjs`（JSON 自洽：越界、假窗帘、类型违规、移门出洞、楼梯编号）、`scripts/cad_check.mjs`（与 CAD 一致：墙线覆盖、家具轮廓贴合度、门向、楼梯踏步、室外无脑补，别墅同样适用）、`scripts/overlay_check.py`（CAD 底图叠加，含门弧、移门箭头、楼梯编号）与 `scripts/capture.mjs`（无头 Chrome 零报错截图，含每层切层与门全开）；
+- **机械化判读，弱模型也稳**：`extract_dxf_layers.py` 显式矩阵递归图块（不再静默丢图块）、`--survey` 找出多方案图框、`--floors` 一次输出各层世界坐标；`doors_from_cad.mjs` 从 CAD 门弧直接读出平开门的铰链与开向；楼梯按 CAD 踏步逐级生成（`treads`）；
 - **开箱即用建筑画廊渲染壳**：AI 无需重写前端，只需生成 `data/white.json`，直接获得长焦 `FOV 6°` 轴测镜头、克莱因蓝 `#002FA7` 连续半调剖切面、28° 发丝轮廓线、GTAO 柔影、四通道夜景、可动门窗帘/电梯与东方叶卡防穿模绿植；
 - **截图红笔圈图精修 & 实景联动**：支持红框圈图定向改模，以及 3D 比例小人动线与重点房间同视角多灯光实景切换。
 
@@ -75,20 +76,24 @@ git clone https://github.com/Wangtielong/cad-to-3d.git ~/.claude/skills/cad-to-3
 
 ```text
 .
-├── SKILL.md                      # AI Agent 标准 Skill 入口（四大硬红线 + 6 步工作流）
+├── SKILL.md                      # AI Agent 标准 Skill 入口（五条硬红线 + 6 步工作流 + 三道门禁）
 ├── README.md                     # 本说明文档
 ├── docs/
 │   ├── aesthetic-spec.md         # 建筑画廊白模视觉与建筑类型边界规范
+│   ├── cad-semantics.md          # CAD 语义判读手册：混层、楼梯逐级、门向、下沉庭院/采光井归属（建模前必读）
 │   ├── cad-preparation.md        # 室内设计师 CAD 图层清理与导出清单
 │   └── visual-refinement.md      # 红框截图精修实战指南
 ├── scripts/
 │   ├── extract_pdf_vectors.py    # 跨平台 PDF 矢量提取脚本（Python / PyMuPDF）
-│   ├── extract_dxf_layers.py     # 跨平台 DXF 图层/图块/房间文字提取（支持 --clip 裁单图）
+│   ├── extract_dxf_layers.py     # DXF 提取：显式矩阵递归图块、--survey 找图框、--floors 各层世界坐标、门弧/圆/图块
 │   ├── grid.mjs                  # 零依赖 5 cm 栅格闭运算墙体/玻璃轮廓提取引擎
 │   ├── furn.mjs                  # 零依赖 4 cm CAD 家具 OBB 与朝向自动提取引擎
-│   ├── validate_white.mjs        # data/white.json 自动化硬门禁校验器（类型/穿墙/假窗帘拦截）
-│   ├── overlay_check.py          # 1:1 CAD 线稿与 white.json 平面叠图校验脚本
-│   ├── capture.mjs               # 无头 Chrome 自动截图与 0 报错/0 警告验收脚本
+│   ├── validate_white.mjs        # 门禁 1：white.json 自洽（类型/越界/假窗帘/移门出洞/楼梯编号/家具类型）
+│   ├── cad_check.mjs             # 门禁 2：与 CAD 一致（墙线覆盖/家具贴合度/门向/楼梯踏步/室外无脑补）
+│   ├── doors_from_cad.mjs        # CAD 门弧 → doors[]（铰链、关闭位、带符号开向，杜绝开反）
+│   ├── door_sense.mjs            # 门弧判读共享逻辑
+│   ├── overlay_check.py          # 1:1 CAD 叠图（含门弧开向、移门箭头、楼梯级数编号）
+│   ├── capture.mjs               # 门禁 3：无头 Chrome 截图（含每层切层、门全开、--jobs 自定义近景）
 │   ├── serve.mjs                 # 零依赖 Node 本地静态预览服务器
 │   └── macos/                    # macOS 原生 Swift 高速 PDF OCG 图层提取与预览工具
 ├── templates/

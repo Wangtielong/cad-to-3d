@@ -229,7 +229,7 @@ export function buildGenericFloor(data, f, M, { nextFloor } = {}) {
   // Stairs
   if (F.stairs && F.stairs.length) {
     const H = nextFloor !== undefined ? nextFloor - y0 : yc - y0;
-    add(buildStairs(F.stairs, y0, H, { plaster: M.stair, tread: M.tread || M.stair }));
+    add(buildStairs(F.stairs, y0, H, { plaster: M.stair, tread: M.tread || M.stair, glass: M.glass }));
   }
 
   // Floor-level planters & terrace trees (with floorClearance)
@@ -248,6 +248,16 @@ export function buildGenericFloor(data, f, M, { nextFloor } = {}) {
 
   if (F.flows && F.flows.length) add(flowLines(F.flows, y0 + 0.022, M.flow, { width: 0.075, dash: 0.34, gap: 0.26, head: 0.5 }));
   if (F.figures && F.figures.length) add(figures(F.figures, y0 + 0.006, M.fig));
+
+  // Horizontal glazed skylights / walk-on glass over light wells: [x0, z0, x1, z1] (CAD glazing grid)
+  for (const [x0, z0, x1, z1] of F.skylights || []) {
+    add(mesh(box(x0, y0 - 0.035, z0, x1, y0 - 0.01, z1), M.glass, { cast: false, recv: false, name: 'glass' }));
+    const fr = [box(x0, y0 - 0.06, z0, x0 + 0.06, y0, z1), box(x1 - 0.06, y0 - 0.06, z0, x1, y0, z1),
+      box(x0, y0 - 0.06, z0, x1, y0, z0 + 0.06), box(x0, y0 - 0.06, z1 - 0.06, x1, y0, z1)];
+    const n = Math.max(1, Math.round((z1 - z0) / 1.17));
+    for (let i = 1; i < n; i++) { const z = z0 + (z1 - z0) * i / n; fr.push(box(x0, y0 - 0.06, z - 0.025, x1, y0, z + 0.025)); }
+    add(mesh(merge(fr), M.frame, { name: 'frames', edge: 'soft' }));
+  }
 
   // Optional roof slab
   if (F.roof) {
@@ -279,8 +289,18 @@ export function buildGenericSite(data, M) {
   const groundGeo = new THREE.PlaneGeometry(2400, 2400).rotateX(-Math.PI / 2);
   const gm = mesh(groundGeo, M.ground, { cast: false, recv: true, name: 'ground' });
   gm.position.y = GR - 0.012;
-  closed.add(gm);
-  pit.add(gm.clone());
+  // site.groundHoles: CAD-drawn openings in grade (sunken courts, light wells) → 'closed' ground gets real holes;
+  // the solid plane stays available as 'pit' for explode / basement cut views
+  if (S.groundHoles && S.groundHoles.length) {
+    const E = 1200, sh = shapeWithHoles([[-E, -E], [E, -E], [E, E], [-E, E]], S.groundHoles);
+    const hg = new THREE.ShapeGeometry(sh, 8).rotateX(-Math.PI / 2);
+    const hm = mesh(hg, M.ground, { cast: false, recv: true, name: 'ground' });
+    hm.position.y = GR - 0.012;
+    closed.add(hm);
+  } else closed.add(gm.clone());
+  pit.add(gm);
+  // site.retaining: [{ y0, y1, loops }] — below-grade retaining walls around sunken courts (CAD wall lines)
+  for (const r of S.retaining || []) common.add(mesh(extrude(r.loops, r.y0, r.y1), M.white, { name: 'retaining', edge: 'hard' }));
 
   // Typology-aware outdoor elements:
   // For 'flat': ONLY render explicitly CAD-declared terrace/deck/water/planters/trees (ZERO invented lawns or villa walls!)
@@ -342,6 +362,11 @@ export function buildGenericSite(data, M) {
     const clear = siteClearance(data);
     const treeY = typology === 'flat' ? ((baseLevel.floor ?? 0) - 0.02) : GR;
     veg.add(buildStyleDGreenery(S.trees || [], S.shrubs || [], planterBeds, treeY, clear, M, 23));
+  }
+
+  // Grounded site furniture (e.g. driveway cars so they stay on the ground when floors explode)
+  if (S.furniture && S.furniture.length) {
+    common.add(mesh(furnitureGeometry(S.furniture, GR + 0.05), M.furn, { name: 'site-furniture', edge: 'soft' }));
   }
 
   // Outdoor rail / low terrace edging
