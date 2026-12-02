@@ -14,6 +14,7 @@
 // Checks (E = error → exit 1, W = warning)
 //   walls      E CAD wall line ≥ 1.2 m with no model wall / opening / rail on it          (missed / clipped walls)
 //              E model wall ≥ 1.0 m with no CAD wall line under it                           (invented walls)
+//              E solid wall mass thicker than 0.8 m                                          (room filled in as wall)
 //   furniture  E per floor: median outline fit < 90 % or < 80 % of boxes on their CAD symbol   (hand-guessed coords)
 //              W per item: OBB outline fit < 50 %
 //              E OBB overlapping walls > 12 % of its area                                     (through-wall furniture)
@@ -32,6 +33,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { makeGrid } from './grid.mjs';
 import { readArc } from './door_sense.mjs';
+import { makeRoleOf, EXCLUDE } from './roles.mjs';
 
 const argv = process.argv.slice(2);
 const file = argv.find(a => !a.startsWith('--') && !argv[argv.indexOf(a) - 1]?.startsWith('--'));
@@ -44,21 +46,7 @@ const calPath = opt('cal') || path.join(path.dirname(file), 'cal.json');
 const cal = fs.existsSync(calPath) ? JSON.parse(fs.readFileSync(calPath, 'utf8')) : {};
 const rolesSpec = opt('roles') ? JSON.parse(fs.readFileSync(opt('roles'), 'utf8')) : (cal.roles || {});
 
-const DEFAULT_ROLES = {
-  wall: /墙|WALL|柱|COLU/i, window: /窗(?!帘)|WIN|GLAZ|幕墙/i, door: /门|DOOR/i, stair: /楼梯|梯|STAIR/i,
-  furniture: /家具|洁具|卫浴|厨具|物品|FURN|SANI|FIXT|EQPM/i, plant: /绿植|景观|植物|PLANT|TREE|LAND|LAWN|草/i,
-};
-const EXCLUDE = /填充|HATCH|FILL|PATT|DIM|标注|文字|TEXT|AXIS|轴|窗帘|CURT|完成面|DEFPOINTS|灯|LIGHT|索引/i;
-const roleOf = name => {
-  const out = [];
-  for (const [role, def] of Object.entries(DEFAULT_ROLES)) {
-    const spec = rolesSpec[role];
-    if (spec) { if (spec.some(s => s.startsWith('/') ? new RegExp(s.slice(1, s.lastIndexOf('/')), s.slice(s.lastIndexOf('/') + 1)).test(name) : s === name)) out.push(role); }
-    else if (def.test(name) && !EXCLUDE.test(name)) out.push(role);
-  }
-  if (out.includes('window') && out.includes('door')) out.splice(out.indexOf('door'), 1);   // 门窗 layer → window runs
-  return out;
-};
+const roleOf = makeRoleOf(rolesSpec);
 
 const errors = [], warnings = [];
 const E = (f, m) => errors.push(`[${f}] ${m}`), W = (f, m) => warnings.push(`[${f}] ${m}`);
@@ -144,6 +132,10 @@ for (const f of floorKeys) {
   const cadNear = g.dilate(g.OR(cadWall, g.raster([...cad('window'), ...cad('door'), ...cad('stair')])), 5);   // ±0.25 m
   const invW = clusters(g, g.ANDNOT(g.erode(wallSolid, 1), cadNear)).filter(c => c.ext >= 1.0);
   for (const c of invW.slice(0, 12)) E(f, `model wall with no CAD wall line under it (${f2(c.ext)} m) at ${bstr(c)} — invented wall or wall copied from another storey`);
+  // a wall is a band ≤ ~0.6 m thick; a solid mass means a room / fixture group whose ink shares the wall layer was
+  // closed up by the raster morphology (sanitary ware, cabinets drawn in the wall colour)
+  const fat = clusters(g, g.erode(wallSolid, 8)).filter(c => c.n * g.G * g.G >= 0.3);
+  for (const c of fat.slice(0, 8)) E(f, `solid wall mass ${f2(c.x1 - c.x0 + 0.8)}×${f2(c.z1 - c.z0 + 0.8)} m around ${bstr(c)} — a room or fixture group was filled in as wall. Separate the fixture / cabinet ink from the wall layer (cal.json roles, plot_layers.py) instead of hollowing the blob`);
   st.wallLineCoverage = +(1 - count(g.ANDNOT(cadWall, modelNear)) / Math.max(1, count(cadWall))).toFixed(3);
 
   // ---------- furniture ----------
@@ -172,7 +164,7 @@ for (const f of floorKeys) {
   }
   st.furnitureBacked = `${backed}/${counted}`;
   st.fit = fits.length ? fits.slice().sort((a, b) => a - b)[fits.length >> 1] : 1;
-  if (counted >= 4 && (st.fit < 0.9 || backed / counted < 0.8)) E(f, `furniture outline fit: median ${(st.fit * 100).toFixed(0)} %, ${backed}/${counted} boxes on their CAD symbol (need median ≥ 90 % and ≥ 80 % of boxes) — coordinates are hand-guessed; measure centre, size and angle from the CAD symbols (furn.mjs pieces / block corners)`);
+  if (counted >= 4 && (st.fit < 0.9 || backed / counted < 0.8)) E(f, `furniture outline fit: median ${(st.fit * 100).toFixed(1)} %, ${backed}/${counted} boxes on their CAD symbol (need median ≥ 90 % and ≥ 80 % of boxes) — coordinates are hand-guessed; measure centre, size and angle from the CAD symbols (furn.mjs pieces / block corners)`);
   const furnNear = g.dilate(furnMask, 3);
   const innerM = g.fillLoops(F.inner || []);
   const cadFurnRaw = g.AND(g.raster(cad('furniture')), g.dilate(innerM, 2));
@@ -283,7 +275,7 @@ if (CG && (!opt('floor') || opt('floor') === GRADE)) {
 }
 
 console.log(`=== cad_check.mjs: ${file} (CAD: ${cadDir}) ===`);
-for (const [f, s] of Object.entries(stats)) console.log(`  ${f.padEnd(4)} wall-line coverage ${(s.wallLineCoverage * 100).toFixed(0)} % · furniture outline fit median ${((s.fit ?? 1) * 100).toFixed(0)} %, ${s.furnitureBacked} on symbol · CAD furniture covered ${(s.cadFurnitureCovered * 100).toFixed(0)} %`);
+for (const [f, s] of Object.entries(stats)) console.log(`  ${f.padEnd(4)} wall-line coverage ${(s.wallLineCoverage * 100).toFixed(0)} % · furniture outline fit median ${((s.fit ?? 1) * 100).toFixed(1)} %, ${s.furnitureBacked} on symbol · CAD furniture covered ${(s.cadFurnitureCovered * 100).toFixed(0)} %`);
 console.log(`Errors   : ${errors.length}`);
 console.log(`Warnings : ${warnings.length}`);
 for (const e of errors) console.log(`  [ERROR] ${e}`);

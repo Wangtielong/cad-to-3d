@@ -16,9 +16,12 @@
    { "B1": [x0, y0, x1, y1, ox, oy], "1F": [...], "2F": [...] }
    ```
 3. `python3 scripts/extract_dxf_layers.py in.dxf debug/ --floors floors.json` 得到 `debug/cad_<F>.json`，已是世界坐标（+X 东、+Z 南、米）。
+   - LibreDWG 转出的 DXF 有时带结构损坏的 MESH 实体，ezdxf 会直接拒读。提取器会自动剔除这类实体再读，并在 stderr 说明，**不用自己写清洗脚本**；
+   - `info: sheet-sized block(s) …` 表示有整张图被做成一个图块、插入点碰巧落在框里，内容实际画在别处。这属于另一张图，已忽略，不是丢失；
    - 如果 stderr 打印 **`WARNING: block contents landed > 20 m away`**，说明有图块变换出错，内容会被静默丢失，必须先查清楚。
    - 含匿名动态块（`*U…`）的图纸尤其容易出这个问题，可能静默丢掉相当比例的门弧和家具。
-4. 每层先跑一次 `python3 scripts/overlay_check.py data/white.json debug/raw_<F>.png --floor <F> --cad debug/cad_<F>.json`（`white.json` 尚未生成时，可先用 matplotlib 直接画 `layers[*].s`），**逐层肉眼看一遍**：墙、门、窗、家具是否齐全，各层电梯井是否重合。
+4. 每层跑 `python3 scripts/plot_layers.py debug/cad_<F>.json debug/layers_<F>.png`，按下面第 1 节逐格判读图层，写 `cal.json` 的 `roles`。
+5. 生成 `white.json` 后，每层跑 `python3 scripts/overlay_check.py data/white.json debug/overlay_<F>.png --floor <F> --cad debug/cad_<F>.json`，**逐层肉眼看一遍**：墙、门、窗、家具是否齐全，各层电梯井是否重合。
 
 ## 1. 图层 ≠ 构件：常见混层
 
@@ -34,6 +37,18 @@
 | 墙填充（HATCH） | 墙填充 | 只用来确认哪里是墙，不参与轮廓 |
 
 **卫浴玻璃隔断**单独放 `glassPartitions`，不要混进墙。
+
+### 图层名不可信的两种图
+
+1. **整张平面画在 0 层、只靠颜色区分**（常见于室内深化图、定制柜体图）
+   - 提取器会把 0 层拆成 `0@ACI<n>`（真彩色是 `0@RGB<hex>`），并打印 `NOTE … % of the ink is on layer 0`；
+   - 在 `layers_<F>.png` 里逐个看：灰色通常是原建筑墙，另一种颜色是新建隔墙，橙、黄色多为柜体；
+   - 映射写进 `cal.json`，例如 `"roles": {"wall": ["0@ACI8", "0@ACI3"], "furniture": ["0@ACI40", "AT-家具"]}`。
+2. **命名图层其实属于别的图**
+   - 平面旁边的柜体详图、立面图也有 `WALL`、`WINDOW` 层；门弧也可能画在 `WINDOW` 层；
+   - 只按图上看到的内容定角色，并且框选范围只框平面本身。
+
+角色映射是 Step 1 要给用户确认的内容之一。`cad_check.mjs` 和 `doors_from_cad.mjs` 读的都是同一份 `roles`，映射错了，两道检查都会失灵。
 
 ## 2. 楼梯（最容易全错的一项）
 
@@ -73,6 +88,10 @@
 **不要凭肉眼写 `open: 90` 或 `-90`**：凭肉眼判断时，开向读反、把关闭的门扇放进实墙里都很常见。
 
 一对门弧的关闭端点相交 → `kind: 'double'`。
+
+脚本只把这样的弧当作门：扫过约 90°，并且圆心（铰链）落在墙线上。床角、浴缸、弧形柜、柜门的开启线都不满足，会列在 `rejected` 里并写明原因。
+- 图上没有门图层时，脚本会自动从所有图层里筛选，**不要自己按半径把弧线改到门层**；
+- `ambiguous` 里的弧（墙线判断不了开向）要逐个看图判读，并在汇报里列出，不能直接丢掉。
 
 ### 推拉门 / 移门
 - `from` / `to` = 洞口两端，脚本会自动贴齐墙洞；
@@ -149,5 +168,9 @@ node scripts/cad_check.mjs data/white.json --cad-dir debug       # 与 CAD 一�
 python3 scripts/overlay_check.py data/white.json debug/overlay_<F>.png --floor <F> --cad debug/cad_<F>.json   # 每层都要看
 node scripts/capture.mjs . screenshots/                          # 0 报错；逐张看全景/夜景/顶视/分层/每层切层/门全开
 ```
+
+`capture.mjs` 会先跑 `validate_white` 和 `cad_check`，有 errors 就不出图。`--draft` 出的图带红色 DRAFT 横幅，只用于调试。
+
+`cad_check` 报错时只有两条路：改数据，或者把叠图和报错列表给用户看、让用户判断。不要把报错写成「图纸本身错位」然后照样交付。
 
 `validate_white` 显示 0 errors，**不代表模型对了**。它只检查 JSON 自身是否自洽。一个家具靠估、楼梯套模板、窗全做通高玻璃的模型，完全可以在 `validate_white` 上 0 errors 0 warnings，只有 `cad_check` 和看图才能发现问题。

@@ -6,7 +6,15 @@
 // Usage:
 //   node scripts/capture.mjs <projectDir> <outDir>                     standard set (+ every plan cut, doors open)
 //   node scripts/capture.mjs <projectDir> <outDir> --jobs 'wc|view=B2&doors=1&cam=8.8,-7.2,-3,9,200,72'   close-ups
+//   --draft   capture although the gates fail; every image is stamped DRAFT with the error count (never deliver these)
+//
+// Gate: before any capture, validate_white.mjs and cad_check.mjs run on the project (cad_check needs
+// <projectDir>/debug/cad_<F>.json). If either reports errors, or the CAD JSON is missing, NOTHING is captured unless
+// --draft is given. A model must not be delivered while cad_check fails: fix the data, or stop and show the user the
+// overlay and the error list. "The drawing itself is misaligned" is a question for the user, not a reason to ship.
 import fs from 'fs';
+import { spawnSync } from 'child_process';
+import { fileURLToPath } from 'url';
 import http from 'http';
 import os from 'os';
 import path from 'path';
@@ -80,6 +88,33 @@ const whitePath = path.join(projectDir, 'data/white.json');
 const white = fs.existsSync(whitePath) ? JSON.parse(fs.readFileSync(whitePath, 'utf8')) : null;
 const multiFloor = white && Object.keys(white.floors || {}).length > 1;
 
+// ---------- gate ----------
+const DRAFT = args.includes('--draft');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const gate = [];
+const run = (script, extra = []) => {
+  const r = spawnSync(process.execPath, [path.join(here, script), whitePath, ...extra], { cwd: projectDir, encoding: 'utf8' });
+  const n = +((r.stdout || '').match(/Errors\s*:\s*(\d+)/) || [])[1] || (r.status ? 1 : 0);
+  if (n || r.status) gate.push(`${script}: ${n || 'failed'} error(s)`);
+  return r;
+};
+if (!white) gate.push('data/white.json missing');
+else {
+  run('validate_white.mjs');
+  const cadDir = path.join(projectDir, 'debug');
+  const hasCad = fs.existsSync(cadDir) && fs.readdirSync(cadDir).some(n => /^cad2?_.+\.json$/.test(n));
+  if (hasCad) run('cad_check.mjs', ['--cad-dir', cadDir]);
+  else gate.push('no debug/cad_<F>.json — cad_check could not run (keep the extractor output in debug/)');
+}
+if (gate.length) {
+  console.error(`GATE FAILED: ${gate.join(' · ')}`);
+  if (!DRAFT) {
+    console.error('Nothing captured. Fix the errors (node scripts/cad_check.mjs data/white.json), or re-run with --draft for work-in-progress images stamped DRAFT. Do not deliver a model that fails the gate.');
+    process.exit(3);
+  }
+}
+const STAMP = gate.length ? `DRAFT · 未通过校验 · ${gate.join(' · ')}` : '';
+
 const JOBS = [
   ['01-overview-day.png', 'view=overview&look=day'],
   ['02-overview-night.png', 'view=overview&look=night&scene=all'],
@@ -143,6 +178,12 @@ try {
     await page.evaluate(() => {
       if (window.__w?.frame) { window.__w.kick?.(); window.__w.frame(1 / 30); }
     });
+    if (STAMP) await page.evaluate(t => {
+      const d = document.createElement('div');
+      d.textContent = t;
+      d.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99999;padding:10px 16px;background:#c8102e;color:#fff;font:600 15px/1.3 system-ui,sans-serif;text-align:center;pointer-events:none';
+      document.body.appendChild(d);
+    }, STAMP);
     const outPath = path.join(outDir, name);
     await page.screenshot({ path: outPath, type: 'png' });
     console.log(`${name}  ${((Date.now() - t0) / 1000).toFixed(1)}s  ${logs.length ? logs.join(' | ') : '(0 errors / 0 warnings)'}`);
@@ -155,4 +196,5 @@ try {
   fs.rmSync(tmpProfile, { recursive: true, force: true });
 }
 
-process.exit(bad ? 1 : 0);
+if (STAMP) console.error(`DRAFT images only (${gate.join(' · ')}) — not deliverable.`);
+process.exit(bad ? 1 : STAMP ? 3 : 0);

@@ -29,12 +29,22 @@ World-frame output (frame = "world"):
   inserts        : [{layer, name, rot, corners:[[x,z]×4]}]       top-level blocks with oriented bbox (people, cars,
                                                                  furniture symbols — check names before modelling!)
   stats          : per-layer segment counts + far-flung entity count
+
+Layer 0 drawn by colour: many interior / joinery drawings put the whole plan on layer 0 and tell walls, partitions and
+cabinets apart by entity colour only (the named layers may belong to detail drawings beside the plan). Ink whose
+effective layer is 0 is therefore written as "0@ACI<n>" (true colour: "0@RGB<hex>"); a notice is printed when that is
+most of the floor. Map those layers in data/cal.json "roles" after looking at plot_layers.py output.
+
+Unreadable DXF (LibreDWG output with malformed MESH / other entities): the entity type ezdxf rejects is stripped
+from a temporary copy and the load retried; stderr says which types were dropped (3D meshes never matter for plans).
 """
 import argparse
 import json
 import math
+import os
 import re
 import sys
+import tempfile
 from collections import defaultdict
 
 try:
@@ -56,6 +66,41 @@ def arc_pts(cx, cy, r, a0, a1, n):
         a1 += 360
     return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)),
              cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+
+
+def load_dxf(path):
+    """ezdxf.readfile, stripping entity types it rejects as malformed (LibreDWG MESH etc.) and retrying"""
+    dropped, src = [], path
+    for _ in range(6):
+        try:
+            doc = ezdxf.readfile(src)
+            if dropped:
+                print(f"note: dropped malformed entity types {dropped} to read {path} (not needed for plans)", file=sys.stderr)
+            return doc
+        except ezdxf.DXFStructureError as ex:
+            m = re.match(r"\W*([A-Z_0-9]+) \(#", str(ex))
+            if not m or m.group(1) in dropped:
+                raise
+            dropped.append(m.group(1))
+            src = strip_entities(src, set(dropped), path)
+    raise SystemExit(f"cannot read {path}")
+
+
+def strip_entities(src, drop, orig):
+    lines = open(src, "r", encoding="utf-8", errors="replace").read().splitlines()
+    out, i, n = [], 0, len(lines)
+    while i + 1 < n:
+        if lines[i].strip() == "0" and lines[i + 1].strip() in drop:
+            i += 2
+            while i + 1 < n and lines[i].strip() != "0":
+                i += 2
+            continue
+        out += lines[i:i + 2]
+        i += 2
+    fd, tmp = tempfile.mkstemp(suffix=".dxf", prefix=os.path.basename(orig) + ".")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    return tmp
 
 
 MIRROR_OCS = Matrix44.scale(-1, 1, -1)    # OCS with extrusion (0,0,-1): x → −x (mirrored blocks / arcs)
@@ -104,9 +149,14 @@ def main():
     ap.add_argument("--floors", default=None, help="JSON {floor: [x0,y0,x1,y1,ox,oy]} → <out>/cad_<floor>.json")
     ap.add_argument("--survey", action="store_true", help="print extents + text clusters, write nothing")
     ap.add_argument("--max-depth", type=int, default=8)
+    ap.add_argument("--no-split0", action="store_true", help="keep layer-0 ink as one layer instead of 0@ACI<n>")
     a = ap.parse_args()
 
-    doc = ezdxf.readfile(a.dxf)
+    doc = load_dxf(a.dxf)
+    try:
+        L0COL = doc.layers.get("0").dxf.color
+    except Exception:
+        L0COL = 7
     msp = doc.modelspace()
 
     if a.survey:
@@ -147,6 +197,8 @@ def main():
         floors.append(Floor("plan", box, origin, a.scale, origin is not None))
 
     far = defaultdict(int)          # entities from a block inserted inside a floor box that landed > 20 m outside it
+    remote = []
+    far_blk, top = defaultdict(int), [None]                     # sheet-sized blocks drawn far from their own base point (another drawing)
 
     def floor_at(x, y):
         for F in floors:
@@ -157,11 +209,19 @@ def main():
     def seg(F, lay, p, q):
         F.layers[lay]["s"].append(F.W(p.x, p.y) + F.W(q.x, q.y))
 
-    def emit(e, m, inh, depth, owner):
+    def emit(e, m, inh, depth, owner, inh_col=None):
         t = e.dxftype()
         lay = e.dxf.layer if e.dxf.hasattr("layer") else "0"
         if lay == "0" and inh:
             lay = inh
+        col = e.dxf.get("color", 256)
+        if col == 0:                                   # BYBLOCK
+            col = inh_col if inh_col is not None else 7
+        elif col == 256 and lay == "0":                # BYLAYER on layer 0
+            col = inh_col if inh_col is not None else L0COL
+        tc = e.dxf.get("true_color", None) if e.dxf.hasattr("true_color") else None
+        if lay == "0" and not a.no_split0 and t != "INSERT":
+            lay = f"0@RGB{tc:06X}" if tc is not None else f"0@ACI{col}"
         # OCS (extrusion 0,0,−1 = mirrored) applies only to planar entities; LINE / MTEXT / ELLIPSE / SPLINE are WCS
         oc = ocs_of(e) if t in ("ARC", "CIRCLE", "LWPOLYLINE", "POLYLINE", "INSERT", "TEXT") else None
         mm = (oc @ m) if oc is not None else m
@@ -175,8 +235,9 @@ def main():
                 p, q = pts[i], pts[i + 1]
                 F = floor_at(p.x, p.y) or floor_at(q.x, q.y)
                 if F is None:
-                    if owner is not None and not owner.inside(p.x, p.y, 20.0 / a.scale):
+                    if owner and not owner.inside(p.x, p.y, 20.0 / a.scale):
                         far[lay] += 1
+                        far_blk[top[0]] += 1
                     continue
                 seg(F, lay, p, q)
                 hit = hit or F
@@ -241,6 +302,21 @@ def main():
             M2 = loc @ m
             P = M2.transform(Vec3(bp.x, bp.y, bp.z))
             F = floor_at(P.x, P.y)
+            own = owner if owner is not None else F      # False = inside a remote sheet block: never flag
+            if depth == 0 and F:
+                # a whole sheet wrapped in a block whose base point happens to lie in this floor box (content drawn
+                # far from the base point by design): its ink belongs to another drawing, not a broken transform
+                try:
+                    from ezdxf import bbox as ebbox
+                    lb = ebbox.extents(blk, fast=True)
+                    if lb.has_data:
+                        gx = max(lb.extmin.x - bp.x, bp.x - lb.extmax.x, 0)
+                        gy = max(lb.extmin.y - bp.y, bp.y - lb.extmax.y, 0)
+                        if math.hypot(gx, gy) * a.scale > 20:
+                            remote.append(e.dxf.name)
+                            own = False
+                except Exception:
+                    pass
             if depth == 0 and F:
                 try:
                     from ezdxf import bbox as ebbox
@@ -252,15 +328,17 @@ def main():
                                           "corners": [F.W(c.x, c.y) for c in cs]})
                 except Exception:
                     pass
+            icol = e.dxf.get("color", 256)
+            icol = (inh_col if inh_col is not None else 7) if icol == 0 else ((inh_col if inh_col is not None else L0COL) if icol == 256 and lay == "0" else icol)
             for ch in blk:
-                emit(ch, M2, lay, depth + 1, owner or F)
+                emit(ch, M2, lay, depth + 1, own, icol)
             for att in getattr(e, "attribs", []):
-                emit(att, m, lay, depth + 1, owner or F)
+                emit(att, m, lay, depth + 1, own, icol)
 
     for e in msp:
+        top[0] = e.dxf.name if e.dxftype() == "INSERT" else None
         emit(e, Matrix44(), None, 0, None)
 
-    import os
     for F in floors:
         path = a.out if not a.floors else os.path.join(a.out, f"cad_{F.name}.json")
         if a.floors:
@@ -272,9 +350,19 @@ def main():
               f"{len(F.texts)} texts, {len(F.inserts)} blocks")
         for name, d in top:
             print(f"    {name}: {len(d['s'])}")
+        tot = sum(len(d["s"]) for d in F.layers.values()) or 1
+        l0 = sum(len(d["s"]) for k, d in F.layers.items() if k.startswith("0@"))
+        if l0 / tot > 0.3:
+            print(f"NOTE [{F.name}]: {l0 * 100 // tot} % of the ink is on layer 0, split by colour into 0@ACI<n> layers. "
+                  f"Run plot_layers.py on this JSON, decide which colour is wall / partition / cabinet / door, and map them "
+                  f"in data/cal.json \"roles\" — default name patterns will not find them.", file=sys.stderr)
+    if remote:
+        print(f"info: {len(remote)} sheet-sized block(s) inserted inside a floor box but drawn > 20 m from their base "
+              f"point ({', '.join(sorted(set(remote))[:6])}): treated as other drawings, their ink is ignored here",
+              file=sys.stderr)
     if far:
         print("WARNING: block contents landed > 20 m away from their insert point (broken block transform):",
-              dict(far), file=sys.stderr)
+              dict(far), "by top-level block:", dict(sorted(far_blk.items(), key=lambda kv: -kv[1])[:8]), file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -76,7 +76,7 @@ git clone https://github.com/Wangtielong/cad-to-3d.git ~/.claude/skills/cad-to-3
 
 ```text
 .
-├── SKILL.md                      # AI Agent 标准 Skill 入口（五条硬红线 + 6 步工作流 + 三道门禁）
+├── SKILL.md                      # AI Agent 标准 Skill 入口（六条硬红线 + 6 步工作流 + 三道门禁）
 ├── README.md                     # 本说明文档
 ├── docs/
 │   ├── aesthetic-spec.md         # 建筑画廊白模视觉与建筑类型边界规范
@@ -85,15 +85,17 @@ git clone https://github.com/Wangtielong/cad-to-3d.git ~/.claude/skills/cad-to-3
 │   └── visual-refinement.md      # 红框截图精修实战指南
 ├── scripts/
 │   ├── extract_pdf_vectors.py    # 跨平台 PDF 矢量提取脚本（Python / PyMuPDF）
-│   ├── extract_dxf_layers.py     # DXF 提取：显式矩阵递归图块、--survey 找图框、--floors 各层世界坐标、门弧/圆/图块
+│   ├── extract_dxf_layers.py     # DXF 提取：显式矩阵递归图块、--survey 找图框、--floors 各层世界坐标、门弧/圆/图块；0 层按颜色拆层、自动绕过损坏的 MESH
+│   ├── plot_layers.py            # 每个图层一格的对照图：看图决定 cal.json 的图层角色
+│   ├── roles.mjs                 # 图层 → 构件角色映射（cal.json roles，cad_check 与 doors_from_cad 共用）
 │   ├── grid.mjs                  # 零依赖 5 cm 栅格闭运算墙体/玻璃轮廓提取引擎
 │   ├── furn.mjs                  # 零依赖 4 cm CAD 家具 OBB 与朝向自动提取引擎
 │   ├── validate_white.mjs        # 门禁 1：white.json 自洽（类型/越界/假窗帘/移门出洞/楼梯编号/家具类型）
-│   ├── cad_check.mjs             # 门禁 2：与 CAD 一致（墙线覆盖/家具贴合度/门向/楼梯踏步/室外无脑补）
-│   ├── doors_from_cad.mjs        # CAD 门弧 → doors[]（铰链、关闭位、带符号开向，杜绝开反）
+│   ├── cad_check.mjs             # 门禁 2：与 CAD 一致（墙线覆盖/房间被填实/家具贴合度/门向/楼梯踏步/室外无脑补）
+│   ├── doors_from_cad.mjs        # CAD 门弧 → doors[]（铰链、关闭位、带符号开向；剔除床角/浴缸/柜门等非门弧）
 │   ├── door_sense.mjs            # 门弧判读共享逻辑
 │   ├── overlay_check.py          # 1:1 CAD 叠图（含门弧开向、移门箭头、楼梯级数编号）
-│   ├── capture.mjs               # 门禁 3：无头 Chrome 截图（含每层切层、门全开、--jobs 自定义近景）
+│   ├── capture.mjs               # 门禁 3：无头 Chrome 截图（先跑门禁 1、2，未通过则拒绝出图；含每层切层、门全开、--jobs 近景）
 │   ├── serve.mjs                 # 零依赖 Node 本地静态预览服务器
 │   └── macos/                    # macOS 原生 Swift 高速 PDF OCG 图层提取与预览工具
 ├── templates/
