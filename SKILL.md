@@ -110,6 +110,7 @@ description: 将建筑/室内 CAD 平面图（PDF 矢量、DXF 或 DWG）自动�
    - 平开门：`node scripts/doors_from_cad.mjs debug/cad_<F>.json`，取它的输出，自己只补 `id / h / mat`，**`open` 的正负号不要改**；
      - 脚本按 `cal.json` 的 roles 找墙，会自动剔除床角、浴缸、弧形柜、柜门这类非门弧（`rejected` 列出了原因）；
      - **不要按半径把弧线改到门层**；`ambiguous` 里的弧要逐个在图上判读，不能直接丢掉；
+     - 想改脚本给出的 `jamb` 之前，先用数据核对：关闭位那条线上，铰链两侧都应该有墙线的端头（门洞两边的墙垛），开启位那条线上通常没有。脚本结果和你的目测不一致时，以叠图和墙线坐标为准；改完 `cad_check` 报错，说明你改错了；
    - 推拉门：`from/to/leaves/dir/travel`，`dir` 必须**平行于洞口**，`travel ≤ L·(n−1)/n`；
    - 每个门洞都要有 `headers`。
 4. **楼梯**：

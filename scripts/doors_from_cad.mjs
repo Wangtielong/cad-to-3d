@@ -71,7 +71,7 @@ const out = [], ambiguous = [], used = new Set();
 const items = arcs.map((a, idx) => {
   const rd = readArc(a, wallSegs);
   let openEnd = null, closedEnd = null, how;
-  if (rd) { closedEnd = rd.closed; openEnd = rd.open; how = rd.tie ? 'wall on both sides of the gap (corner door — CHECK)' : 'wall line'; }
+  if (rd) { closedEnd = rd.closed; openEnd = rd.open; how = rd.tie ? 'wall on both sides of the gap (both leaf lines touch walls; resolved by the gap test — keep it unless the overlay shows the closed leaf in solid wall)' : 'wall line'; }
   else {                                    // fall back to the drawn leaf (thin rectangle = more lines at the open end)
     const L0 = leafAt(a, a.p0), L1 = leafAt(a, a.p1); how = `leaf lines ${L0}/${L1} (wall test tied — CHECK)`;
     if (L0 !== L1) [openEnd, closedEnd] = L0 > L1 ? [a.p0, a.p1] : [a.p1, a.p0];
