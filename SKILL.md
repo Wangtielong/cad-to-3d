@@ -121,7 +121,8 @@ description: 将建筑/室内 CAD 平面图（PDF 矢量、DXF 或 DWG）自动�
    - 先跑 `furn.mjs` 的 `furniturePieces()`，或读 `inserts[]`，得到候选盒子；
    - 人工只判断类型和 `back` 朝向；
    - 类型必须在渲染壳支持的列表里；
-   - CAD 里的人形图块删掉，车放到 `site.furniture`。
+   - CAD 里的人形图块删掉，车放到 `site.furniture`；
+   - **柜体也是家具，必须建**：画了交叉线 X 的格子是通顶高柜，按整排建成 `tall`；台面、地柜建成 `low` / `console`。`cad_check` 会把没有盒子覆盖的 X 格报成 error，把成片没被覆盖的家具墨线报成 WARN（只有地毯、植物、人形、地面拼花可以不建，并要在汇报里逐条写明是哪一种）。
 6. **窗帘**只放在有 CAD 窗帘线、并且背后有真窗的位置。
 7. **室外 `site`**：
    - 只建 CAD 上画了的东西；
@@ -169,7 +170,7 @@ description: 将建筑/室内 CAD 平面图（PDF 矢量、DXF 或 DWG）自动�
 - [ ] Step 1 盘点已获用户确认（方案、类型、层高、竖向关系、图层角色）；
 - [ ] `validate_white.mjs` 0 errors，`cad_check.mjs` 0 errors，剩余 WARN 都已逐条说明；
 - [ ] 每层的 `overlay_*.png` 都已亲自看过；
-- [ ] 平开门全部来自 `doors_from_cad.mjs`；楼梯是 `treads` 并带 `cut`；家具贴合度中位数 ≥ 90%；
+- [ ] 平开门全部来自 `doors_from_cad.mjs`；楼梯是 `treads` 并带 `cut`；家具贴合度中位数 ≥ 90%；画 X 的柜格全部建成 `tall`；
 - [ ] 室外每个元素都能指回 CAD 上的线，下沉庭院和采光井归属的楼层正确；
 - [ ] `capture.mjs` 0 errors、截图上没有 DRAFT 横幅，全部截图（含分层、每层切层、每层门全开）都已亲自看过；
 - [ ] 渲染壳未重写，补丁都是数据驱动的；界面文案已脱敏；

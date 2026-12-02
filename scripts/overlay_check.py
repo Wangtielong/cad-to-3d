@@ -163,7 +163,7 @@ def main():
                 c0 = (a[0] + u[0] * (i + 0.5) * L / n, a[1] + u[1] * (i + 0.5) * L / n)
                 mult = kk / max(1, n - 1) if n >= 2 else 1
                 ex, ez = c0[0] - dr[0] * tr * mult, c0[1] - dr[1] * tr * mult
-                ok = -0.05 <= (ex - a[0]) * u[0] + (ez - a[1]) * u[1] <= L + 0.05
+                ok = k == "pocket" or -0.05 <= (ex - a[0]) * u[0] + (ez - a[1]) * u[1] <= L + 0.05   # pocket leaf parks inside the wall
                 ax.annotate("", xy=(ex, ez), xytext=c0, arrowprops=dict(arrowstyle="->", color="#ea580c" if ok else "#e11d48", lw=1.2), zorder=8)
                 if not ok:
                     ax.plot(ex, ez, "x", color="#e11d48", ms=9, mew=2, zorder=9)

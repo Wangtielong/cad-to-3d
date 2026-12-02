@@ -19,6 +19,8 @@
 //              W per item: OBB outline fit < 50 %
 //              E OBB overlapping walls > 12 % of its area                                     (through-wall furniture)
 //              W CAD furniture symbol ≥ 0.35 m² not covered by any model OBB                  (missed fixtures / rooms)
+//              W ≥ 6 m of CAD furniture ink under no model box (piece-wise, so a run touching a bed still counts)
+//              E X-marked box (two bisecting diagonals) on a furniture layer with no model box  (skipped tall cabinets)
 //   doors      E multi-leaf slide whose dir is not along the opening, or travel > stack space (leaf leaves the opening)
 //              E swing door whose matching CAD arc sweeps to the other side                   (door opens the wrong way)
 //              E swing door whose closed leaf is not the arc end lying in the CAD wall gap     (hinge/jamb from wrong arc end)
@@ -195,6 +197,51 @@ for (const f of floorKeys) {
   missF.sort((a, b) => b.A - a.A);
   for (const c of missF.slice(0, 8)) W(f, `CAD furniture/fixture symbol not modelled at ${bstr(c)} (${f2(c.x1 - c.x0)}×${f2(c.z1 - c.z0)} m) — missed item or room; ignore only if it is a person / plant / annotation block`);
   if (missF.length > 8) W(f, `… ${missF.length - 8} more unmodelled CAD furniture symbols`);
+  // Uncovered PIECES: a symbol test alone passes a cabinet run whose ink touches a modelled bed or sofa (they merge
+  // into one well-covered cluster). Cluster only the ink that no box covers, so a missed run of cabinets shows up.
+  const uncov = g.ANDNOT(cadFurnRaw, furnNear), ul = g.components(g.dilate(uncov, 2), 1).lab, ub = new Map();
+  for (let k = 0; k < g.N; k++) {
+    if (!uncov[k] || !ul[k]) continue; const id = ul[k], i = k % g.NX, j = (k / g.NX) | 0; let b = ub.get(id);
+    if (!b) ub.set(id, b = [i, j, i, j, 0]); b[0] = Math.min(b[0], i); b[1] = Math.min(b[1], j); b[2] = Math.max(b[2], i); b[3] = Math.max(b[3], j); b[4]++;
+  }
+  const already = c => missF.some(m => c.x0 >= m.x0 - 0.1 && c.x1 <= m.x1 + 0.1 && c.z0 >= m.z0 - 0.1 && c.z1 <= m.z1 + 0.1);
+  const pieces = [...ub.values()].map(([i0, j0, i1, j1, n]) => ({ x0: g.X0 + i0 * g.G, z0: g.Z0 + j0 * g.G, x1: g.X0 + (i1 + 1) * g.G, z1: g.Z0 + (j1 + 1) * g.G, n }))
+    .map(c => ({ ...c, A: (c.x1 - c.x0) * (c.z1 - c.z0), len: c.n * g.G })).filter(c => c.len >= 6 && c.A >= 0.35 && !already(c)).sort((a, b) => b.len - a.len);
+  st.uncoveredPieces = pieces.length;
+  for (const c of pieces.slice(0, 8)) W(f, `${f2(c.len)} m of CAD furniture ink at ${bstr(c)} (${f2(c.x1 - c.x0)}×${f2(c.z1 - c.z0)} m) is under no model box — a skipped cabinet run, counter, wardrobe or fixture? (fine only for a rug, plant, person or floor pattern; say which in the report)`);
+  if (pieces.length > 8) W(f, `… ${pieces.length - 8} more uncovered CAD furniture pieces`);
+  // X-marked boxes: two equal diagonals bisecting each other = the drafting symbol for a full-height cabinet cell.
+  // Every one must sit under a model box (usually 'tall'); adjacent cells are reported as one run.
+  const fsegs = cad('furniture').filter(s => { const dx = s[2] - s[0], dz = s[3] - s[1], L = Math.hypot(dx, dz); return L >= 0.3 && Math.abs(dx) > 0.05 && Math.abs(dz) > 0.05; });
+  const byMid = new Map(), key = (x, z) => `${Math.round(x / 0.05)},${Math.round(z / 0.05)}`;
+  for (const s of fsegs) { const k = key((s[0] + s[2]) / 2, (s[1] + s[3]) / 2); (byMid.get(k) || byMid.set(k, []).get(k)).push(s); }
+  const xcells = [];
+  for (const s of fsegs) {
+    const mx = (s[0] + s[2]) / 2, mz = (s[1] + s[3]) / 2, L = Math.hypot(s[2] - s[0], s[3] - s[1]);
+    const [ki, kj] = key(mx, mz).split(',').map(Number);
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) for (const t of byMid.get(`${ki + di},${kj + dj}`) || []) {
+      if (t === s || t[0] + t[1] < s[0] + s[1]) continue;
+      const tx = (t[0] + t[2]) / 2, tz = (t[1] + t[3]) / 2, Lt = Math.hypot(t[2] - t[0], t[3] - t[1]);
+      if (Math.hypot(tx - mx, tz - mz) > 0.03 || Math.abs(Lt - L) > 0.03) continue;
+      const cosA = Math.abs(((s[2] - s[0]) * (t[2] - t[0]) + (s[3] - s[1]) * (t[3] - t[1])) / (L * Lt)); if (cosA > 0.94) continue;
+      const P = [[s[0], s[1]], [t[0], t[1]], [s[2], s[3]], [t[2], t[3]]], xs = P.map(p => p[0]), zs = P.map(p => p[1]);
+      const n = P.reduce((a, p) => a + g.at(furnMask, p[0] * 0.9 + mx * 0.1, p[1] * 0.9 + mz * 0.1) + 0, 0) + g.at(furnMask, mx, mz);
+      xcells.push({ x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs), covered: n >= 3 });
+    }
+  }
+  // merge touching uncovered cells into runs (repeat until stable); skip slivers < 0.25 m (shaft / detail marks)
+  let runs = xcells.filter(c => !c.covered && Math.min(c.x1 - c.x0, c.z1 - c.z0) >= 0.25).map(c => ({ ...c, n: 1 }));
+  for (let merged = true; merged;) {
+    merged = false;
+    for (let i = 0; i < runs.length && !merged; i++) for (let j = i + 1; j < runs.length && !merged; j++) {
+      const r = runs[i], c = runs[j];
+      if (c.x0 <= r.x1 + 0.1 && c.x1 >= r.x0 - 0.1 && c.z0 <= r.z1 + 0.1 && c.z1 >= r.z0 - 0.1) {
+        r.x0 = Math.min(r.x0, c.x0); r.z0 = Math.min(r.z0, c.z0); r.x1 = Math.max(r.x1, c.x1); r.z1 = Math.max(r.z1, c.z1); r.n += c.n; runs.splice(j, 1); merged = true;
+      }
+    }
+  }
+  st.xCells = xcells.length; st.xCellsMissed = xcells.length - xcells.filter(c => c.covered).length;
+  for (const r of runs) E(f, `${r.n} X-marked cabinet cell${r.n > 1 ? 's' : ''} at ${bstr(r)} (${f2(r.x1 - r.x0)}×${f2(r.z1 - r.z0)} m) not modelled — an X box is a full-height cabinet: add furniture 'tall' covering the run`);
   if (st.cadFurnitureCovered < 0.6 && inkAll > 200) E(f, `only ${(st.cadFurnitureCovered * 100).toFixed(0)} % of the CAD furniture ink is covered by model furniture — rooms or fixtures are missing`);
 
   // ---------- doors ----------
