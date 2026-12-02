@@ -4,8 +4,8 @@ Robust AutoCAD DXF → per-floor JSON extractor (layers, arcs, circles, texts, b
 Requires: pip install ezdxf
 
 Why not ezdxf.virtual_entities()? On real-world drawings with anonymous dynamic blocks (*U…) it can apply the insert
-offset twice and throw whole door / furniture blocks ~1 km away. A bbox clip then drops them SILENTLY (627.dwg lost
-~40 % of its door arcs and furniture this way). This script walks nested INSERTs with explicit matrices
+offset twice and throw whole door / furniture blocks ~1 km away. A bbox clip then drops them SILENTLY (a
+large share of door arcs and furniture can vanish this way). This script walks nested INSERTs with explicit matrices
 (base point → scale → rotation → insert point → OCS mirror → parent) and reports anything that lands far from its
 parent block, so a loss can never be silent again.
 

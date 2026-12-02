@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // CAD swing-door arcs → floors[F].doors entries (swing / double), with the opening direction read mechanically.
-// Never set "open: ±90" by eye: even strong models flip it (627: 6 of 9 swing doors opened to the wrong side until the
-// CAD arc was compared). Convention used by components.js:
+// Never set "open: ±90" by eye: models routinely flip it, or put the closed leaf inside a solid wall, until the
+// CAD arc is compared. Convention used by components.js:
 //   swing  { hinge, jamb, open }   hinge = arc centre, jamb = closed-leaf tip (in the wall line), open = signed degrees
 //                                  from the closed leaf to the open leaf in world atan2(z, x) (+X east, +Z south)
 //   double { hinge, other, open }  the two hinges; open applies to `hinge`, the other leaf mirrors it
