@@ -17,7 +17,7 @@
 //              E solid wall mass thicker than 0.8 m                                          (room filled in as wall)
 //   furniture  E per floor: median outline fit < 90 % or < 80 % of boxes on their CAD symbol   (hand-guessed coords)
 //              W per item: OBB outline fit < 50 %
-//              E OBB overlapping walls > 12 % of its area                                     (through-wall furniture)
+//              E OBB overlapping walls > 12 % of its area; a rug crossing any wall               (through-wall furniture)
 //              W CAD furniture symbol ≥ 0.35 m² not covered by any model OBB                  (missed fixtures / rooms)
 //              W ≥ 6 m of CAD furniture ink under no model box (piece-wise, so a run touching a bed still counts)
 //              E X-marked box (two bisecting diagonals) on a furniture layer with no model box  (skipped tall cabinets)
@@ -159,10 +159,16 @@ for (const f of floorKeys) {
     if (typeof x !== 'number') continue;
     const m = g.fillLoops([obbLoop(it)]);
     const n = count(m); if (!n) continue;
-    for (let k = 0; k < g.N; k++) if (m[k]) furnMask[k] = 1;
+    const isRug = /^(rug|roundRug)$/.test(t);
+    // a rug covers only the ink of its own border — never the symbols lying on it, or one room-sized rug "covers" a room
+    if (isRug) { const rim = g.dilate(g.raster(segsOfPoly(obbLoop(it))), 1); for (let k = 0; k < g.N; k++) if (rim[k]) furnMask[k] = 1; }
+    else for (let k = 0; k < g.N; k++) if (m[k]) furnMask[k] = 1;
     let inWall = 0;
     for (let k = 0; k < g.N; k++) if (m[k]) inWall += wallCore[k];
-    if (/^(rug|roundRug)$/.test(t)) continue;
+    if (isRug) {
+      if (inWall * g.G * g.G > 0.1) E(f, `furniture[${i}] ${t} at [${f2(x)}, ${f2(z)}] ${f2(L)}×${f2(Wd)} crosses walls (${f2(inWall * g.G * g.G)} m² of wall inside) — a rug lies inside one room; measure it from its own CAD outline`);
+      continue;
+    }
     // outline fit: share of the OBB outline lying within 10 cm of CAD furniture ink. A box measured from the CAD symbol
     // scores ≈ 1.0; a box guessed by eye lands partly off the symbol edges (typically 0.2–0.7)
     const P = obbLoop(it); let on = 0, tot = 0;
@@ -175,7 +181,9 @@ for (const f of floorKeys) {
   st.furnitureBacked = `${backed}/${counted}`;
   st.fit = fits.length ? fits.slice().sort((a, b) => a - b)[fits.length >> 1] : 1;
   if (counted >= 4 && (st.fit < 0.9 || backed / counted < 0.8)) E(f, `furniture outline fit: median ${(st.fit * 100).toFixed(1)} %, ${backed}/${counted} boxes on their CAD symbol (need median ≥ 90 % and ≥ 80 % of boxes) — coordinates are hand-guessed; measure centre, size and angle from the CAD symbols (furn.mjs pieces / block corners)`);
-  const furnNear = g.dilate(furnMask, 3);
+  // modelled curtains cover the curtain symbol drawn on furniture layers (only if placed on it, ±0.15 m)
+  const curtainLines = (F.curtains || []).map(c => c.a && c.b ? [c.a[0], c.a[1], c.b[0], c.b[1]] : null).filter(Boolean);
+  const furnNear = g.OR(g.dilate(furnMask, 3), g.dilate(g.raster(curtainLines), 3));
   const innerM = g.fillLoops(F.inner || []);
   const cadFurnRaw = g.AND(g.raster(cad('furniture')), g.dilate(innerM, 2));
   // CAD symbols = connected clusters of furniture ink (lines within 10 cm joined); a symbol is "missed" when < 30 % of
@@ -195,7 +203,7 @@ for (const f of floorKeys) {
   }
   st.cadFurnitureCovered = +(inkCov / Math.max(1, inkAll)).toFixed(3);
   missF.sort((a, b) => b.A - a.A);
-  for (const c of missF.slice(0, 8)) W(f, `CAD furniture/fixture symbol not modelled at ${bstr(c)} (${f2(c.x1 - c.x0)}×${f2(c.z1 - c.z0)} m) — missed item or room; ignore only if it is a person / plant / annotation block`);
+  for (const c of missF.slice(0, 8)) W(f, `CAD furniture/fixture symbol not modelled at ${bstr(c)} (${f2(c.x1 - c.x0)}×${f2(c.z1 - c.z0)} m) — missed item or room (a curtain symbol counts as covered only when curtains[] runs along it); ignore only if it is a person / plant / annotation block`);
   if (missF.length > 8) W(f, `… ${missF.length - 8} more unmodelled CAD furniture symbols`);
   // Uncovered PIECES: a symbol test alone passes a cabinet run whose ink touches a modelled bed or sofa (they merge
   // into one well-covered cluster). Cluster only the ink that no box covers, so a missed run of cabinets shows up.
@@ -225,7 +233,7 @@ for (const f of floorKeys) {
       if (Math.hypot(tx - mx, tz - mz) > 0.03 || Math.abs(Lt - L) > 0.03) continue;
       const cosA = Math.abs(((s[2] - s[0]) * (t[2] - t[0]) + (s[3] - s[1]) * (t[3] - t[1])) / (L * Lt)); if (cosA > 0.94) continue;
       const P = [[s[0], s[1]], [t[0], t[1]], [s[2], s[3]], [t[2], t[3]]], xs = P.map(p => p[0]), zs = P.map(p => p[1]);
-      const n = P.reduce((a, p) => a + g.at(furnMask, p[0] * 0.9 + mx * 0.1, p[1] * 0.9 + mz * 0.1) + 0, 0) + g.at(furnMask, mx, mz);
+      const n = P.reduce((a, p) => a + g.at(furnMask, p[0] * 0.75 + mx * 0.25, p[1] * 0.75 + mz * 0.25) + 0, 0) + g.at(furnMask, mx, mz);
       xcells.push({ x0: Math.min(...xs), z0: Math.min(...zs), x1: Math.max(...xs), z1: Math.max(...zs), covered: n >= 3 });
     }
   }
