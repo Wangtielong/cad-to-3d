@@ -26,7 +26,7 @@ World-frame output (frame = "world"):
   arcs           : [{layer, c:[x,z], r, p0:[x,z], p1:[x,z]}]   swing-door arcs: c = hinge, r = leaf width
   circles        : [{layer, c:[x,z], r}]                         planting, round tables, columns
   texts          : [{text, x, z, layer}]                         room names, 上/下/UP/DN stair arrows, levels
-  inserts        : [{layer, name, rot, corners:[[x,z]×4]}]       top-level blocks with oriented bbox (people, cars,
+  inserts        : [{layer, name, rot, depth, corners:[[x,z]×4]}] blocks (depth 0–1, 0.15–8 m) with oriented bbox (people, cars,
                                                                  furniture symbols — check names before modelling!)
   stats          : per-layer segment counts + far-flung entity count
 
@@ -317,15 +317,21 @@ def main():
                             own = False
                 except Exception:
                     pass
-            if depth == 0 and F:
+            if depth <= 1 and own is not False:
+                # record furniture-sized blocks (top level and one level down) by where their INK is, not where the
+                # base point is: many libraries keep the base point at 0,0 far from the symbol
                 try:
                     from ezdxf import bbox as ebbox
                     bb = ebbox.extents(blk, fast=True)
                     if bb.has_data:
                         (x0, y0, _), (x1, y1, _) = bb.extmin, bb.extmax
                         cs = [M2.transform(Vec3(px, py, 0)) for px, py in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
-                        F.inserts.append({"layer": lay, "name": e.dxf.name, "rot": round(e.dxf.get("rotation", 0), 2),
-                                          "corners": [F.W(c.x, c.y) for c in cs]})
+                        cx, cy = sum(c.x for c in cs) / 4, sum(c.y for c in cs) / 4
+                        Fc = floor_at(cx, cy)
+                        diag = math.hypot(cs[2].x - cs[0].x, cs[2].y - cs[0].y) * a.scale
+                        if Fc and 0.15 <= diag <= 8:
+                            Fc.inserts.append({"layer": lay, "name": e.dxf.name, "rot": round(e.dxf.get("rotation", 0), 2),
+                                               "depth": depth, "corners": [Fc.W(c.x, c.y) for c in cs]})
                 except Exception:
                     pass
             icol = e.dxf.get("color", 256)

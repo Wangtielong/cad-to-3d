@@ -16,7 +16,8 @@
 //              E model wall ≥ 1.0 m with no CAD wall line under it                           (invented walls)
 //              E solid wall mass thicker than 0.8 m                                          (room filled in as wall)
 //   furniture  E per floor: median outline fit < 90 % or < 80 % of boxes on their CAD symbol   (hand-guessed coords)
-//              W per item: OBB outline fit < 50 %
+//              W per item: outline fit < 50 % (ellipse outline for ovalTub / round* types)
+//              W per item: ≥ 1 m of CAD furniture ink just outside the box and in no other box (box cuts its symbol)
 //              E OBB overlapping walls > 12 % of its area; a rug crossing any wall               (through-wall furniture)
 //              W CAD furniture symbol ≥ 0.35 m² not covered by any model OBB                  (missed fixtures / rooms)
 //              W ≥ 6 m of CAD furniture ink under no model box (piece-wise, so a run touching a bed still counts)
@@ -27,7 +28,8 @@
 //              W swing door with no CAD arc at its hinge
 //   stairs     E CAD stair ink but no floors[F].stairs ;  W stair built from a template type ('u', 'spiral') instead
 //              of CAD tread polygons ('treads') ;  E 'treads' step outside the CAD stair ink / non-monotonic numbering
-//   glazing    W all CAD windows modelled as full-height glass (no windows[] with sills)
+//   glazing    E CAD window line ≥ 0.8 m running inside a solid model wall (walled-up window / balcony glass)
+//              W all CAD windows modelled as full-height glass (no windows[] with sills)
 //   site       E lawn / boundary / pool edge with < 55 % CAD ink along it on the grade floor  (invented garden)
 //              E tree with no CAD planting symbol within 0.8 m (any typology, villa included)
 import fs from 'fs';
@@ -171,14 +173,39 @@ for (const f of floorKeys) {
     }
     // outline fit: share of the OBB outline lying within 10 cm of CAD furniture ink. A box measured from the CAD symbol
     // scores ≈ 1.0; a box guessed by eye lands partly off the symbol edges (typically 0.2–0.7)
-    const P = obbLoop(it); let on = 0, tot = 0;
-    for (let e = 0; e < 4; e++) { const p = P[e], q = P[(e + 1) % 4], mm = Math.max(2, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 0.05)); for (let k = 0; k < mm; k++) { tot++; on += g.at(ink, p[0] + (q[0] - p[0]) * k / mm, p[1] + (q[1] - p[1]) * k / mm); } }
+    // sample the outline the renderer actually builds: an ellipse / circle for oval and round types, else the box
+    let P = obbLoop(it);
+    if (/^(ovalTub|round)/.test(t)) {
+      const [, , , , , a0 = 0] = it, c0 = Math.cos(a0), s0 = Math.sin(a0), ra = /^round/.test(t) ? Math.min(L, Wd) / 2 : L / 2, rb = /^round/.test(t) ? ra : Wd / 2;
+      P = Array.from({ length: 48 }, (_, k) => { const th = k / 48 * 2 * Math.PI, u = ra * Math.cos(th), v = rb * Math.sin(th); return [x + u * c0 - v * s0, z + u * s0 + v * c0]; });
+    }
+    let on = 0, tot = 0;
+    for (let e = 0; e < P.length; e++) { const p = P[e], q = P[(e + 1) % P.length], mm = Math.max(2, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 0.05)); for (let k = 0; k < mm; k++) { tot++; on += g.at(ink, p[0] + (q[0] - p[0]) * k / mm, p[1] + (q[1] - p[1]) * k / mm); } }
     const fit = on / tot; fits.push(fit); counted++;
     if (fit >= 0.5) backed++;
     else W(f, `furniture[${i}] ${t} at [${f2(x)}, ${f2(z)}] ${f2(L)}×${f2(Wd)}: outline fit ${(fit * 100).toFixed(0)} % — box edges are not on the CAD symbol (re-measure it; fine only if the CAD draws it on another layer)`);
     if (inWall / n > 0.12 && !/^(rug|roundRug|tall)$/.test(t)) E(f, `furniture[${i}] ${t} at [${f2(x)}, ${f2(z)}] runs ${(inWall / n * 100).toFixed(0)} % into walls`);
   }
   st.furnitureBacked = `${backed}/${counted}`;
+  // Edge fit alone is easy to satisfy in a dense plan (some line is always within 10 cm). Second test: the symbol must
+  // END at the box — CAD furniture ink lying just outside a box (5–25 cm) and inside no other box means the box cuts
+  // through its symbol (too small / shifted / one box spanning the gap between two symbols).
+  {
+    const rawInk = g.raster(cad('furniture')), anyBox = g.dilate(furnMask, 1);
+    const cutting = [];
+    for (let i = 0; i < furn.length; i++) {
+      const it = furn[i], [t, x] = it;
+      if (typeof x !== 'number' || /^(rug|roundRug)$/.test(t)) continue;
+      const m = g.fillLoops([obbLoop(it)]), band = g.ANDNOT(g.dilate(m, 5), anyBox);
+      let n = 0; for (let k = 0; k < g.N; k++) if (band[k] && rawInk[k]) n++;
+      const len = n * g.G;
+      if (len >= 1.0) cutting.push({ i, t, x, z: it[2], L: it[3], W: it[4], len });
+    }
+    st.furnitureCut = cutting.length;
+    cutting.sort((a, b) => b.len - a.len);
+    for (const c of cutting.slice(0, 12)) W(f, `furniture[${c.i}] ${c.t} at [${f2(c.x)}, ${f2(c.z)}] ${f2(c.L)}×${f2(c.W)}: ${f2(c.len)} m of its CAD symbol lies just outside the box — box too small or shifted; re-measure it from the symbol's own outline`);
+    if (cutting.length > 12) W(f, `… ${cutting.length - 12} more boxes cutting through their symbol`);
+  }
   st.fit = fits.length ? fits.slice().sort((a, b) => a - b)[fits.length >> 1] : 1;
   if (counted >= 4 && (st.fit < 0.9 || backed / counted < 0.8)) E(f, `furniture outline fit: median ${(st.fit * 100).toFixed(1)} %, ${backed}/${counted} boxes on their CAD symbol (need median ≥ 90 % and ≥ 80 % of boxes) — coordinates are hand-guessed; measure centre, size and angle from the CAD symbols (furn.mjs pieces / block corners)`);
   // modelled curtains cover the curtain symbol drawn on furniture layers (only if placed on it, ±0.15 m)
@@ -301,6 +328,12 @@ for (const f of floorKeys) {
   }
 
   // ---------- glazing ----------
+  // window glass drawn INSIDE a band the model built as solid wall (≥ 10 cm from its faces, no model opening near):
+  // a window / balcony glazing run was walled up
+  const deepWall = g.erode(wallSolid, 2), openNear = g.dilate(g.raster(openings), 5);
+  const winIn = g.ANDNOT(g.AND(g.raster(cad('window').filter(s => Math.hypot(s[2] - s[0], s[3] - s[1]) >= 0.3)), deepWall), openNear);
+  const walledWin = clusters(g, winIn).filter(c => c.ext >= 0.8);
+  for (const c of walledWin.slice(0, 8)) E(f, `CAD window line (${f2(c.ext)} m) at ${bstr(c)} runs inside a solid model wall — that stretch is glazing (window, balcony / bay glass): add windows[] (sill/top) or glass there instead of wall`);
   const winInk = cad('window').length;
   if (winInk > 40 && !(F.windows || []).length && (F.glass || []).length) W(f, `${winInk} CAD window segments but every opening is full-height glass (windows: []) — give real windows a sill/top`);
 
@@ -338,7 +371,7 @@ if (CG && (!opt('floor') || opt('floor') === GRADE)) {
 }
 
 console.log(`=== cad_check.mjs: ${file} (CAD: ${cadDir}) ===`);
-for (const [f, s] of Object.entries(stats)) console.log(`  ${f.padEnd(4)} wall-line coverage ${(s.wallLineCoverage * 100).toFixed(0)} % · furniture outline fit median ${((s.fit ?? 1) * 100).toFixed(1)} %, ${s.furnitureBacked} on symbol · CAD furniture covered ${(s.cadFurnitureCovered * 100).toFixed(0)} %`);
+for (const [f, s] of Object.entries(stats)) console.log(`  ${f.padEnd(4)} wall-line coverage ${(s.wallLineCoverage * 100).toFixed(0)} % · furniture outline fit median ${((s.fit ?? 1) * 100).toFixed(1)} %, ${s.furnitureBacked} on symbol, ${s.furnitureCut ?? 0} cutting their symbol · CAD furniture covered ${(s.cadFurnitureCovered * 100).toFixed(0)} %`);
 console.log(`Errors   : ${errors.length}`);
 console.log(`Warnings : ${warnings.length}`);
 for (const e of errors) console.log(`  [ERROR] ${e}`);

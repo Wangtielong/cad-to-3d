@@ -87,6 +87,7 @@ git clone https://github.com/Wangtielong/cad-to-3d.git ~/.claude/skills/cad-to-3
 │   ├── extract_pdf_vectors.py    # 跨平台 PDF 矢量提取脚本（Python / PyMuPDF）
 │   ├── extract_dxf_layers.py     # DXF 提取：显式矩阵递归图块、--survey 找图框、--floors 各层世界坐标、门弧/圆/图块；0 层按颜色拆层、自动绕过损坏的 MESH
 │   ├── plot_layers.py            # 每个图层一格的对照图：看图决定 cal.json 的图层角色
+│   ├── furn_sheet.py             # 每个家具盒子一格、放大到 CAD 符号上：逐格核对摆位和尺寸
 │   ├── roles.mjs                 # 图层 → 构件角色映射（cal.json roles，cad_check 与 doors_from_cad 共用）
 │   ├── grid.mjs                  # 零依赖 5 cm 栅格闭运算墙体/玻璃轮廓提取引擎
 │   ├── furn.mjs                  # 零依赖 4 cm CAD 家具 OBB 与朝向自动提取引擎

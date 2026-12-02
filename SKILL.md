@@ -105,7 +105,8 @@ description: 将建筑/室内 CAD 平面图（PDF 矢量、DXF 或 DWG）自动�
    - 正确做法是在 roles 里把洁具、柜体线分出去，不要把实心块挖空了事。
 2. **窗**：
    - 带窗台的窗写 `windows[]{a,b,sill,top}`，落地玻璃写 `glass`，栏杆写 `rail`，天窗网格写 `skylights`；
-   - **只有落地窗才能做成通高玻璃**。
+   - **只有落地窗才能做成通高玻璃**；
+   - 「窗」层的线画在墙带中间，就是那一段是玻璃（阳台、转角窗、飘窗侧板都常见），不能建成实墙。`cad_check` 会报「CAD window line … runs inside a solid model wall」。
 3. **门**：
    - 平开门：`node scripts/doors_from_cad.mjs debug/cad_<F>.json`，取它的输出，自己只补 `id / h / mat`，**`open` 的正负号不要改**；
      - 脚本按 `cal.json` 的 roles 找墙，会自动剔除床角、浴缸、弧形柜、柜门这类非门弧（`rejected` 列出了原因）；
@@ -118,11 +119,14 @@ description: 将建筑/室内 CAD 平面图（PDF 矢量、DXF 或 DWG）自动�
    - 写 `n / steps / rails / cut / well`，详见 `docs/cad-semantics.md §2`；
    - 只有图上确实是标准双跑、没画踏步时，才允许用 `'u'`。
 5. **家具**：
-   - 先跑 `furn.mjs` 的 `furniturePieces()`，或读 `inserts[]`，得到候选盒子；
-   - 人工只判断类型和 `back` 朝向；
+   - 先读 `inserts[]`（CAD 图块的外框，最准），再跑 `furn.mjs` 的 `furniturePieces()` 补没有成块的符号，得到候选盒子；
+   - 一个符号一个盒子：床头柜、床尾凳、地毯不并进床；书桌和它的凳子是两个盒子；一个图块里装着一组家具（床＋两个床头柜）时，按块里各自的外框拆开；
+   - 盒子四条边都要压在**这个符号自己的最外轮廓**上：符号不能有一截露在盒子外，盒子也不能伸到旁边的符号上。椭圆、圆形类型（`ovalTub`、`round*`）按渲染出来的椭圆比，不是按外接矩形；
+   - 类型按符号本身判断：圆头长条加一把凳子是书桌或梳妆台，不是浴缸。判断不了就用 `low`，并在汇报里写明；
    - 类型必须在渲染壳支持的列表里；
    - CAD 里的人形图块删掉，车放到 `site.furniture`；
    - **柜体也是家具，必须建**：画了交叉线 X 的格子是通顶高柜，按整排建成 `tall`；台面、地柜建成 `low` / `console`。`cad_check` 会把没有盒子覆盖的 X 格报成 error，把成片没被覆盖的家具墨线报成 WARN（只有地毯、植物、人形、地面拼花可以不建，并要在汇报里逐条写明是哪一种）。地毯只按它自己的 CAD 外框建，不能跨墙；它只算盖住自己的边线，不能用一块大地毯去「盖住」整个房间的家具墨线。窗帘符号要用 `curtains[]` 沿着 CAD 窗帘线放。
+   - 写完家具后跑 `python3 scripts/furn_sheet.py data/white.json debug/cad_<F>.json debug/furn_<F>.png --cut <cad_check 报出的序号>`，**逐格看**：每格一个盒子放大到它的符号上。`cad_check` 的「… m of its CAD symbol lies just outside the box」就是盒子切到了符号，逐条改坐标；确实是旁边没建的灯具、地面拼花，要在汇报里写明。
 6. **窗帘**只放在有 CAD 窗帘线、并且背后有真窗的位置。
 7. **室外 `site`**：
    - 只建 CAD 上画了的东西；
@@ -170,7 +174,7 @@ description: 将建筑/室内 CAD 平面图（PDF 矢量、DXF 或 DWG）自动�
 - [ ] Step 1 盘点已获用户确认（方案、类型、层高、竖向关系、图层角色）；
 - [ ] `validate_white.mjs` 0 errors，`cad_check.mjs` 0 errors，剩余 WARN 都已逐条说明；
 - [ ] 每层的 `overlay_*.png` 都已亲自看过；
-- [ ] 平开门全部来自 `doors_from_cad.mjs`；楼梯是 `treads` 并带 `cut`；家具贴合度中位数 ≥ 90%；画 X 的柜格全部建成 `tall`；
+- [ ] 平开门全部来自 `doors_from_cad.mjs`；楼梯是 `treads` 并带 `cut`；家具贴合度中位数 ≥ 90%；画 X 的柜格全部建成 `tall`；`furn_<F>.png` 逐格看过，每个盒子都贴着自己的符号；
 - [ ] 室外每个元素都能指回 CAD 上的线，下沉庭院和采光井归属的楼层正确；
 - [ ] `capture.mjs` 0 errors、截图上没有 DRAFT 横幅，全部截图（含分层、每层切层、每层门全开）都已亲自看过；
 - [ ] 渲染壳未重写，补丁都是数据驱动的；界面文案已脱敏；
