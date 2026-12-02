@@ -18,6 +18,9 @@
 //   furniture  E per floor: median outline fit < 90 % or < 80 % of boxes on their CAD symbol   (hand-guessed coords)
 //              W per item: outline fit < 50 % (ellipse outline for ovalTub / round* types)
 //              W per item: ≥ 1 m of CAD furniture ink just outside the box and in no other box (box cuts its symbol)
+//              E per item: box rotated off the wall axis while its symbol's lines run square to the walls (crooked box)
+//   CAD JSON   E ink edited after extraction (digest) ; E wall ink crossing the floor-box edge (plan cut off)
+//              cal.json "outside": [{box, why}] drops a confirmed out-of-scope region and prints it as a WARN
 //              E OBB overlapping walls > 12 % of its area; a rug crossing any wall               (through-wall furniture)
 //              W CAD furniture symbol ≥ 0.35 m² not covered by any model OBB                  (missed fixtures / rooms)
 //              W ≥ 6 m of CAD furniture ink under no model box (piece-wise, so a run touching a bed still counts)
@@ -67,9 +70,20 @@ function loadCad(f) {
       if (!c) { W(f, `${n} is in raw DXF frame and cal.json has no floors.${f}.{cx,cy}: cannot map it — skipped`); return null; }
       tx = (x, y) => [x - c.cx, -(y - c.cy)];
     }
+    if (d.digest) {
+      let cnt = 0, sum = 0;
+      for (const L of Object.values(d.layers || {})) for (const sg of L.s || []) { cnt++; for (const v of sg) sum += Math.abs(v); }
+      if (cnt !== d.digest.n || Math.abs(sum - d.digest.sum) > 0.01 + 1e-7 * Math.abs(sum))
+        E(f, `${n} was edited after extraction (${cnt} segments now, extractor wrote ${d.digest.n}) — never delete or clip CAD ink to silence a check. Re-run extract_dxf_layers.py; to leave a neighbouring unit out, list it in cal.json "outside" with a reason`);
+    } else W(f, `${n} has no extractor digest (older extractor) — re-run extract_dxf_layers.py so edits to the CAD JSON can be detected`);
+    // cal.json "outside": [{box:[x0,z0,x1,z1], why}] — regions the user agreed are not part of this model (a neighbour's
+    // unit, a detail drawing). Their ink is dropped from every check and each one is printed so it reaches the report.
+    const outside = (cal.outside?.[f] || cal.outside || []).filter(o => Array.isArray(o?.box));
+    for (const o of outside) W(f, `region x ${o.box[0]}…${o.box[2]}, z ${o.box[1]}…${o.box[3]} excluded by cal.json "outside" (${o.why || 'NO REASON GIVEN'}) — must be confirmed by the user at Step 1`);
+    const inOut = sg => outside.some(({ box: [x0, z0, x1, z1] }) => Math.min(sg[0], sg[2]) >= x0 && Math.max(sg[0], sg[2]) <= x1 && Math.min(sg[1], sg[3]) >= z0 && Math.max(sg[1], sg[3]) <= z1);
     const by = {};
     for (const [name, L] of Object.entries(d.layers || {})) {
-      const segs = (L.s || []).map(([a, b, c2, e]) => [...tx(a, b), ...tx(c2, e)]);
+      const segs = (L.s || []).map(([a, b, c2, e]) => [...tx(a, b), ...tx(c2, e)]).filter(sg => !inOut(sg));
       for (const r of roleOf(name)) (by[r] = by[r] || []).push(...segs);
     }
     const arcs = (d.arcs || []).filter(a => roleOf(a.layer).includes('door'))
@@ -84,7 +98,7 @@ function loadCad(f) {
     for (const name of Object.keys(d.layers || {})) { const r = roleOf(name); if (r.includes('wall') && r.includes('door')) W(f, `layer ${name} is mapped to both "wall" and "door": door ink then excuses invented walls — map only the layer(s) holding the door arcs / leaves as "door" (doors_from_cad.mjs screens arcs on every layer by itself)`); }
     if (Array.isArray(rolesSpec.window) && !rolesSpec.window.length) W(f, 'cal.json roles.window is empty: window checks run blind. If windows are drawn on the wall layer, say so in the report and check every window on the overlay');
     const all = Object.values(d.layers || {}).flatMap(L => (L.s || []).map(([a, b, c2, e]) => [...tx(a, b), ...tx(c2, e)]));
-    return { by, arcs, plants, all, name: n };
+    return { by, arcs, plants, all, name: n, clip: d.frame === 'world' ? d.clip : null };
   }
   return null;
 }
@@ -138,7 +152,9 @@ for (const f of floorKeys) {
     for (const L of [...(data.site?.boundary || []), ...(data.site?.retaining || []).flatMap(r => r.loops || [])]) { const m = g.fillLoops([L]); for (let k = 0; k < g.N; k++) if (m[k]) modelWallFill[k] = 1; }
   }
   const modelNear = g.dilate(g.OR(g.OR(modelWallFill, g.raster(openings)), g.raster(rails)), 4);     // ±0.20 m
-  const missW = clusters(g, g.ANDNOT(cadWall, modelNear)).filter(c => c.ext >= 1.2);
+  const inOutside = (x, z) => (cal.outside?.[f] || cal.outside || []).some(o => Array.isArray(o?.box) &&
+    x >= o.box[0] - 0.5 && x <= o.box[2] + 0.5 && z >= o.box[1] - 0.5 && z <= o.box[3] + 0.5);
+  const missW = clusters(g, g.ANDNOT(cadWall, modelNear)).filter(c => c.ext >= 1.2 && !inOutside((c.x0 + c.x1) / 2, (c.z0 + c.z1) / 2));
   for (const c of missW.slice(0, 12)) E(f, `CAD wall line not modelled (${f2(c.ext)} m) at ${bstr(c)} — missing wall, missing opening, or clip box too small`);
   if (missW.length > 12) E(f, `… ${missW.length - 12} more unmodelled CAD wall stretches`);
   const cadNear = g.dilate(g.OR(cadWall, g.raster([...cad('window'), ...cad('door'), ...cad('stair')])), 5);   // ±0.25 m
@@ -149,6 +165,29 @@ for (const f of floorKeys) {
   const fat = clusters(g, g.erode(wallSolid, 8)).filter(c => c.n * g.G * g.G >= 0.3);
   for (const c of fat.slice(0, 8)) E(f, `solid wall mass ${f2(c.x1 - c.x0 + 0.8)}×${f2(c.z1 - c.z0 + 0.8)} m around ${bstr(c)} — a room or fixture group was filled in as wall. Separate the fixture / cabinet ink from the wall layer (cal.json roles, plot_layers.py) instead of hollowing the blob`);
   st.wallLineCoverage = +(1 - count(g.ANDNOT(cadWall, modelNear)) / Math.max(1, count(cadWall))).toFixed(3);
+  // The floor box (floors.json) is a hard clip: entities wholly outside it never reach the CAD JSON. Wall ink that
+  // crosses or runs along its edge means the plan continues past the box — a room on that side was cut off silently.
+  if (C.clip) {
+    const [cx0, cz0, cx1, cz1] = C.clip, edge = { W: 0, E: 0, N: 0, S: 0 }, along = { W: 0, E: 0, N: 0, S: 0 };
+    const side = (x, z, t) => x < cx0 + t ? 'W' : x > cx1 - t ? 'E' : z < cz0 + t ? 'N' : z > cz1 - t ? 'S' : null;
+    const excused = inOutside;
+    for (const sg of C.by.wall || []) {
+      const L = Math.hypot(sg[2] - sg[0], sg[3] - sg[1]);
+      // a wall running out of the box only counts when what lies beyond it is not a region the user agreed is out of scope
+      const far = (cx1 - Math.min(sg[0], sg[2])) > (Math.min(sg[0], sg[2]) - cx0) ? [[sg[2], sg[3]]] : [];
+      for (const [x, z] of [[sg[0], sg[1]], [sg[2], sg[3]]]) {
+        const k = side(x, z, -0.02);
+        if (k && excused(x, z)) continue;
+        if (k) edge[k] += L;
+      }
+      void far;
+      const a = side(sg[0], sg[1], 0.15), b = side(sg[2], sg[3], 0.15); if (a && a === b) along[a] += L;
+    }
+    for (const k of Object.keys(edge)) {
+      if (edge[k] >= 0.5) E(f, `wall ink crosses the ${k} edge of the floor box (${f2(edge[k])} m of wall lines run out of it) — the plan continues past the box and whatever lies beyond was dropped. Enlarge the box in floors.json and re-extract; if that side is a neighbour, list it in cal.json "outside" with a reason`);
+      else if (along[k] >= 1.0) W(f, `${f2(along[k])} m of wall ink runs within 15 cm of the ${k} edge of the floor box — check the box does not cut the plan`);
+    }
+  }
 
   // ---------- furniture ----------
   const ink = g.dilate(g.raster(cad('furniture')), 2);                                     // ±0.10 m
@@ -202,6 +241,28 @@ for (const f of floorKeys) {
       if (len >= 1.0) cutting.push({ i, t, x, z: it[2], L: it[3], W: it[4], len });
     }
     st.furnitureCut = cutting.length;
+    // Box angle vs its symbol: a symbol drawn square to the walls must not get a skewed box. OBBs fitted to ink that
+    // includes X diagonals, door swings or a neighbour's corner come out a few–20° off — the box then sits crooked.
+    const md = a => ((a % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2);                     // angle mod 90°
+    const dA = (a, b) => { const d = Math.abs(md(a) - md(b)); return Math.min(d, Math.PI / 2 - d); };
+    const hist = new Float64Array(90);
+    for (const sg of cad('wall')) { const L = Math.hypot(sg[2] - sg[0], sg[3] - sg[1]); if (L > 0.3) hist[Math.floor(md(Math.atan2(sg[3] - sg[1], sg[2] - sg[0])) * 180 / Math.PI) % 90] += L; }
+    const wallAx = hist.indexOf(Math.max(...hist)) * Math.PI / 180 + Math.PI / 360;
+    const fsAll = cad('furniture').filter(sg => Math.hypot(sg[2] - sg[0], sg[3] - sg[1]) >= 0.12);
+    const DEG = Math.PI / 180;
+    for (let i = 0; i < furn.length; i++) {
+      const it = furn[i], [t, x, z, L, Wd, a = 0] = it;
+      if (typeof x !== 'number' || /^(round|ovalTub|rug)/.test(t) || Math.max(L, Wd) < 0.4) continue;
+      const off = dA(a, wallAx); if (off < 1 * DEG) continue;                                 // square to the walls
+      const c = Math.cos(a), sn = Math.sin(a); let onBox = 0, onWall = 0;
+      for (const sg of fsAll) {
+        const mx = (sg[0] + sg[2]) / 2 - x, mz = (sg[1] + sg[3]) / 2 - z;
+        if (Math.abs(mx * c + mz * sn) > L / 2 + 0.05 || Math.abs(-mx * sn + mz * c) > Wd / 2 + 0.05) continue;
+        const sl = Math.hypot(sg[2] - sg[0], sg[3] - sg[1]), sa = Math.atan2(sg[3] - sg[1], sg[2] - sg[0]);
+        if (dA(sa, a) < 2 * DEG) onBox += sl; else if (dA(sa, wallAx) < 2 * DEG) onWall += sl;
+      }
+      if (onWall > 0.5 && onWall > 2 * onBox) E(f, `furniture[${i}] ${t} at [${f2(x)}, ${f2(z)}] is rotated ${(off / DEG).toFixed(1)}° off the walls, but its CAD symbol is drawn square to them (${f2(onWall)} m of its lines run with the walls, ${f2(onBox)} m with the box) — the box was fitted to diagonals / stray ink: set its angle to the wall axis and re-measure L×W from the symbol edges`);
+    }
     cutting.sort((a, b) => b.len - a.len);
     for (const c of cutting.slice(0, 12)) W(f, `furniture[${c.i}] ${c.t} at [${f2(c.x)}, ${f2(c.z)}] ${f2(c.L)}×${f2(c.W)}: ${f2(c.len)} m of its CAD symbol lies just outside the box — box too small or shifted; re-measure it from the symbol's own outline`);
     if (cutting.length > 12) W(f, `… ${cutting.length - 12} more boxes cutting through their symbol`);

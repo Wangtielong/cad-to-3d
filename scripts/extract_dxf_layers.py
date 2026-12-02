@@ -28,6 +28,8 @@ World-frame output (frame = "world"):
   texts          : [{text, x, z, layer}]                         room names, 上/下/UP/DN stair arrows, levels
   inserts        : [{layer, name, rot, depth, corners:[[x,z]×4]}] blocks (depth 0–1, 0.15–8 m) with oriented bbox (people, cars,
                                                                  furniture symbols — check names before modelling!)
+  clip           : [x0,z0,x1,z1] the frame entities were filtered by (cad_check reports wall ink running into it)
+  digest         : {n, sum} segment count + |coord| sum; cad_check errors if the ink was edited after extraction
   stats          : per-layer segment counts + far-flung entity count
 
 Layer 0 drawn by colour: many interior / joinery drawings put the whole plan on layer 0 and tell walls, partitions and
@@ -131,11 +133,18 @@ class Floor:
         return [round(x * s, 4), round(y * s, 4)]
 
     def dump(self):
-        d = {"frame": "world" if self.world else "raw", "scale": self.scale, "layers": dict(self.layers),
+        x0, y0, x1, y1 = self.box
+        a, b = self.W(x0, y1), self.W(x1, y0)          # world-frame clip box (the frame every entity was filtered by)
+        d = {"clip": [min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])],
+             "frame": "world" if self.world else "raw", "scale": self.scale, "layers": dict(self.layers),
              "arcs": self.arcs, "circles": self.circles, "texts": self.texts, "inserts": self.inserts}
         if not self.world:
             d["box"] = [v * self.scale for v in self.box]
         d["stats"] = {k: len(v["s"]) for k, v in sorted(self.layers.items(), key=lambda kv: -len(kv[1]["s"]))}
+        # integrity stamp: cad_check refuses a CAD JSON whose ink was edited after extraction (deleting inconvenient
+        # lines hides missing rooms; change the floor box or cal.json "outside" instead and say why)
+        d["digest"] = {"n": sum(len(v["s"]) for v in self.layers.values()),
+                       "sum": round(sum(abs(c) for v in self.layers.values() for sg in v["s"] for c in sg), 3)}
         return d
 
 
