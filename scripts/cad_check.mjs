@@ -77,6 +77,8 @@ function loadCad(f) {
       .map(([name, L]) => `${name} (${L.s.length})`);
     if (unmapped.length) W(f, `layers not mapped to any role: ${unmapped.join(', ')} — if they hold walls / furniture / doors, map them in cal.json "roles" (e.g. { "furniture": ["/动态库|YLD/"] }) or those checks run blind`);
     for (const r of ['wall', 'furniture']) if (!(by[r] || []).length) E(f, `no CAD layer mapped to role "${r}" — set cal.json "roles".${r}`);
+    for (const name of Object.keys(d.layers || {})) { const r = roleOf(name); if (r.includes('wall') && r.includes('door')) W(f, `layer ${name} is mapped to both "wall" and "door": door ink then excuses invented walls — map only the layer(s) holding the door arcs / leaves as "door" (doors_from_cad.mjs screens arcs on every layer by itself)`); }
+    if (Array.isArray(rolesSpec.window) && !rolesSpec.window.length) W(f, 'cal.json roles.window is empty: window checks run blind. If windows are drawn on the wall layer, say so in the report and check every window on the overlay');
     const all = Object.values(d.layers || {}).flatMap(L => (L.s || []).map(([a, b, c2, e]) => [...tx(a, b), ...tx(c2, e)]));
     return { by, arcs, plants, all, name: n };
   }
@@ -99,6 +101,8 @@ function clusters(g, mask) {
   for (let k = 0; k < g.N; k++) { const id = c.lab[k]; if (!id) continue; const i = k % g.NX, j = (k / g.NX) | 0; let b = bb.get(id); if (!b) bb.set(id, b = [i, j, i, j, 0]); b[0] = Math.min(b[0], i); b[1] = Math.min(b[1], j); b[2] = Math.max(b[2], i); b[3] = Math.max(b[3], j); b[4]++; }
   return [...bb.values()].map(([i0, j0, i1, j1, n]) => ({ x0: g.X0 + i0 * g.G, z0: g.Z0 + j0 * g.G, x1: g.X0 + (i1 + 1) * g.G, z1: g.Z0 + (j1 + 1) * g.G, n, ext: Math.hypot(i1 - i0 + 1, j1 - j0 + 1) * g.G }));
 }
+const pip = (p, L) => { let c = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const [a, b] = L[i], [x, y] = L[j]; if ((b > p[1]) !== (y > p[1]) && p[0] < (x - a) * (p[1] - b) / (y - b) + a) c = !c; } return c; };
+const loopNesting = W => W.map((L, i) => { const p = [(L[0][0] + L[1][0]) / 2, (L[0][1] + L[1][1]) / 2]; return W.reduce((n, M, j) => n + (j !== i && L.every(q => pip(q, M) || M.some(r => r[0] === q[0] && r[1] === q[1])) && pip(p, M) ? 1 : 0), 0); });
 const count = m => { let n = 0; for (let k = 0; k < m.length; k++) n += m[k]; return n; };
 const bstr = c => `x ${f2(c.x0)}…${f2(c.x1)}, z ${f2(c.z0)}…${f2(c.z1)}`;
 const stats = {};
@@ -118,10 +122,14 @@ for (const f of floorKeys) {
     .concat((F.glass || []).filter(s => Array.isArray(s)).map(s => s.slice(0, 4)), (F.glassPartitions || []).map(s => s.slice(0, 4)));
   const rails = (F.rail || []).map(r => Array.isArray(r) ? r : r.p).filter(Boolean).flatMap(P => segsOfPoly(P, false));
   const modelWallFill = g.fillLoops([...(F.walls || []), ...(F.low || [])].map(L => L));
-  const wallSolid = g.fillLoops(F.walls || []);
-  // even-odd fill would punch holes where loops overlap: OR loop by loop
+  // Wall loops may overlap (OR them) and may carry holes (a loop nested inside another one an odd number of times is a
+  // hole, as grid.mjs emits and the renderer reads them): fill outers loop by loop, then cut the holes back out.
+  const nestDepth = loopNesting(F.walls || []);
+  const wallSolid = new Uint8Array(g.N);
   for (const L of [...(F.walls || []), ...(F.low || [])]) { const m = g.fillLoops([L]); for (let k = 0; k < g.N; k++) if (m[k]) modelWallFill[k] = 1; }
-  for (const L of F.walls || []) { const m = g.fillLoops([L]); for (let k = 0; k < g.N; k++) if (m[k]) wallSolid[k] = 1; }
+  (F.walls || []).forEach((L, i) => { if (nestDepth[i] % 2) return; const m = g.fillLoops([L]); for (let k = 0; k < g.N; k++) if (m[k]) wallSolid[k] = 1; });
+  (F.walls || []).forEach((L, i) => { if (!(nestDepth[i] % 2)) return; const m = g.fillLoops([L]); for (let k = 0; k < g.N; k++) if (m[k]) { wallSolid[k] = 0; modelWallFill[k] = 0; } });
+  for (const L of F.walls || []) for (const [a, b, c, d] of segsOfPoly(L)) for (let t = 0; t <= 1; t += 0.02) { const x = a + (c - a) * t, z = b + (d - b) * t, i = Math.floor((x - g.X0) / g.G), j = Math.floor((z - g.Z0) / g.G); if (i >= 0 && j >= 0 && i < g.NX && j < g.NZ) modelWallFill[j * g.NX + i] = 1; }
   if (f === GRADE || (data.levels?.[f]?.floor ?? 0) < -0.1) {
     for (const L of [...(data.site?.boundary || []), ...(data.site?.retaining || []).flatMap(r => r.loops || [])]) { const m = g.fillLoops([L]); for (let k = 0; k < g.N; k++) if (m[k]) modelWallFill[k] = 1; }
   }
