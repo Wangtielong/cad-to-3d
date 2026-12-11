@@ -15,6 +15,7 @@ import { bakeFloor, floorUniforms, injectNight, applyScene, SCENES, setRoomKelvi
 import { buildGenericFloor, buildGenericSite } from './scene-builder.js';
 import { buildComponents } from './components.js';
 import { leafMaterial, mossMaterial } from './foliage.js';
+import { createLightWellGlass } from './lightwell_glass.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = s => document.querySelector(s);
@@ -93,8 +94,8 @@ sun.shadow.intensity = 0.85; sun.shadow.bias = -0.0003; sun.shadow.normalBias = 
 sun.shadow.camera.updateProjectionMatrix();
 const SUN_TGT = new THREE.Vector3(CX, CY, CZ);
 scene.add(sun, sun.target);
-const sky = skyTexture();
-scene.environment = sky;
+let env = skyTexture();
+scene.environment = env;
 
 // ---------- post-processing: GTAO with clean transparency/hairline exclusion ----------
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: DPR > 1.4 ? 2 : 4 }));
@@ -111,7 +112,8 @@ const aoProxies = [];
     scene.traverse(o => {
       if (o.visible && (o.isMesh || o.isLineSegments) && (
         o.name === 'glass' || o.name === 'stair-tread' || o.name === 'water' ||
-        o.name === 'leaf-cards' || o.name === 'drape-sheer' || o.isLineSegments ||
+        o.name === 'leaf-cards' || o.name === 'drape-sheer' || o.name === 'flows' ||
+        o.name === 'lightwell-glass' || o.isLineSegments ||
         (o.material && o.material.opacity < 0.6)
       )) {
         o.visible = false;
@@ -184,7 +186,7 @@ for (const Lb of data.labels || []) {
   (labelsByFloor[fk] = labelsByFloor[fk] || []).push(Lb);
 }
 
-const CAT_K = { public: 3000, private: 2700, leisure: 2800, service: 3200, other: 2900 };
+const CAT_K = { public: 2850, private: 2700, leisure: 2750, service: 3300, other: 3000 };
 const NL_MATS = ['white', 'floor', 'furn', 'frame', 'water', 'stair', 'tread', 'pave', 'tree', 'shrub', 'door', 'drapeS', 'drapeH', 'leaf', 'moss', 'sill', 'coping', 'linen'];
 
 for (let i = 0; i < ORDER.length; i++) {
@@ -233,7 +235,7 @@ const edgeMat = new THREE.LineBasicMaterial({ color: '#4d566b', transparent: tru
 const edgeSoftMat = new THREE.LineBasicMaterial({ color: '#6b7280', transparent: true, opacity: 0.34, depthWrite: false });
 function addEdges(root) {
   const list = [];
-  root.traverse(o => { if (o.isMesh && o.geometry && o.userData?.edge) list.push(o); });
+  root.traverse(o => { if (o.isMesh && o.geometry && o.userData?.edge && o.geometry.attributes.position?.count) list.push(o); });
   for (const m of list) {
     const l = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry, 28), m.userData.edge === 'soft' ? edgeSoftMat : edgeMat);
     l.name = 'edges'; l.frustumCulled = false;
@@ -395,12 +397,13 @@ function applyViewMode(v, instant = false) {
 // ---------- day / night look ----------
 const LOOK = {
   day: { sunAz: 146, sunEl: 44, sun: C('#fffefc'), sunI: 3.0, zen: C('#e4e7eb'), hor: C('#f0f0ef'), gnd: C('#d5d5d3'), envK: 0.85, bg: C('#f0f0ef'), exp: 0.96, edge: C('#4d566b') },
-  night: { sunAz: 140, sunEl: 46, sun: C('#a9b8d8'), sunI: 0.24, zen: C('#4f586b'), hor: C('#444a56'), gnd: C('#3a3d44'), envK: 1.85, bg: C('#3d414a'), exp: 1.04, edge: C('#aab2c4') },
+  night: { sunAz: 140, sunEl: 48, sun: C('#a9b8d8'), sunI: 0.18, zen: C('#4a5366'), hor: C('#3f4552'), gnd: C('#373b44'), envK: 1.28, bg: C('#363b45'), exp: 0.98, edge: C('#9aa3b6') },
 };
 let night = 0, look = 0, lookT = 0, lookFrom = 0, lookStart = 0;
 let sceneIdx = 0, curScene = SCENES[0];
 const allBakes = ORDER.map(f => floors[f].bake);
 const allGlassMats = [...ORDER.map(f => floors[f].M.glass), siteM.glass];
+const lightWellGlass = createLightWellGlass(floors, data, ORDER);
 
 function syncLookButtons() {
   document.querySelectorAll('[data-look]').forEach(btn => btn.classList.toggle('on', +btn.dataset.look === lookT));
@@ -411,15 +414,22 @@ function applyLook(k) {
   sun.position.copy(SUN_TGT).add(new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).multiplyScalar(260));
   sun.target.position.copy(SUN_TGT);
   sun.color.copy(CL(a.sun, b.sun)); sun.intensity = L(a.sunI, b.sunI);
-  paintSky(sky, { zenith: CL(a.zen, b.zen), horizon: CL(a.hor, b.hor), ground: CL(a.gnd, b.gnd), k: L(a.envK, b.envK) });
+  // Re-create DataTexture so Three.js r172 PMREM actually re-filters the sky IBL on look transitions
+  const nextEnv = paintSky(skyTexture(), { zenith: CL(a.zen, b.zen), horizon: CL(a.hor, b.hor), ground: CL(a.gnd, b.gnd), k: L(a.envK, b.envK) });
+  const oldEnv = env; env = nextEnv; scene.environment = env; if (oldEnv) oldEnv.dispose();
   scene.background.copy(CL(a.bg, b.bg));
-  siteM.ground.color.copy(CL(C('#efeeec'), C('#585e6b')));
-  siteM.ground.emissive.set('#3d414a');
-  siteM.ground.emissiveIntensity = k * 0.42;
+  // Keep ground high-albedo at night so it takes the cool slate sky cleanly instead of double-darkening
+  siteM.ground.color.copy(CL(C('#efeeec'), C('#b8bec9')));
+  siteM.ground.emissive.set('#2c303a');
+  siteM.ground.emissiveIntensity = k * 0.16;
   edgeMat.color.copy(CL(a.edge, b.edge));
+  edgeMat.opacity = 0.62 * (1 - 0.62 * k);
+  edgeSoftMat.opacity = 0.34 * (1 - 0.62 * k);
   renderer.toneMappingExposure = L(a.exp, b.exp);
   night = k;
-  applyScene(curScene, allBakes, allGlassMats, night);
+  const shade = comps.shading?.() ?? 0;
+  applyScene(curScene, allBakes, allGlassMats, night, shade);
+  lightWellGlass.update(0, night, curScene.k, shade);
   comps.setNight(night);
   markShadows();
   document.body.classList.toggle('night', k > 0.5);
@@ -443,7 +453,9 @@ function stepLook() {
 function setScene(i) {
   sceneIdx = (i + SCENES.length) % SCENES.length;
   curScene = SCENES[sceneIdx];
-  applyScene(curScene, allBakes, allGlassMats, night);
+  const shade = comps.shading?.() ?? 0;
+  applyScene(curScene, allBakes, allGlassMats, night, shade);
+  lightWellGlass.update(0, night, curScene.k, shade);
   document.querySelectorAll('[data-scene]').forEach(b => b.classList.toggle('on', +b.dataset.scene === sceneIdx));
   needs = true;
 }
@@ -489,6 +501,9 @@ controls.addEventListener('change', () => { needs = true; idleUntil = performanc
 // ---------- boot ----------
 const initView = Q.get('view') || (Q.has('cam') ? 'custom' : 'overview');
 applyViewMode(initView, true);
+comps.setDoors(Q.get('doors') === '1' ? 1 : 0, true);
+comps.setCurtains(Q.has('curtains') ? +Q.get('curtains') : 0.85, true);
+syncCompButtons();
 const qLook = Q.get('look');
 const startNight = qLook === '1' || qLook === 'night';
 setLook(startNight ? 1 : 0, true);
@@ -497,9 +512,6 @@ if (qScene) {
   const idx = SCENES.findIndex(s => s.id === qScene);
   setScene(idx >= 0 ? idx : (+qScene || 0));
 }
-comps.setDoors(Q.get('doors') === '1' ? 1 : 0, true);
-comps.setCurtains(Q.has('curtains') ? +Q.get('curtains') : 0.85, true);
-syncCompButtons();
 if (Q.get('labels') === '0') { showLabels = false; $('#lbl')?.classList.remove('on'); }
 composer.setSize(innerWidth, innerHeight);
 controls.update();
@@ -542,7 +554,11 @@ function renderOnce(dt = 1 / 60) {
   // floors sliding / fading, doors, curtains and the lift all change what casts shadows: keep the shadow map live while
   // they move and refresh it once more when they settle (it is otherwise frozen: shadowMap.autoUpdate = false)
   if (stepFloors(dt)) { moving = true; shadowDirty = Math.max(shadowDirty, 2); }
-  if (comps.step(dt)) { moving = true; shadowDirty = Math.max(shadowDirty, 2); }
+  if (comps.step(dt)) {
+    moving = true; shadowDirty = Math.max(shadowDirty, 2);
+    if (night > 0.01) applyScene(curScene, allBakes, allGlassMats, night, comps.shading?.() ?? 0);
+  }
+  if (lightWellGlass.update(dt, night, curScene.k, comps.shading?.() ?? 0)) moving = true;
   if (controls.update()) moving = true;
   if (shadowDirty > 0) { renderer.shadowMap.needsUpdate = true; shadowDirty--; needs = true; }
   if (moving) { needs = true; idleUntil = performance.now() + 450; }
@@ -558,9 +574,9 @@ window.__w = {
   settle() {
     rig.on = false; controls.enabled = true;
     applyViewMode(curView, true);
-    applyLook(lookT);
     comps.setDoors(comps.doorsOpen, true);
     comps.setCurtains(comps.curtainsOpen, true);
+    applyLook(lookT);
     markShadows(); needs = true;
   },
   kick() { markShadows(); needs = true; },

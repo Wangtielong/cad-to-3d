@@ -11,6 +11,7 @@ import { furnitureGeometry, glazing, balustrade, loungerCushions } from './build
 import { buildStairs } from '../stairs.js';
 import { orientalTree } from '../trees.js';
 import { Foliage, leafDepthMaterial } from './foliage.js';
+import { makeInWall, openingFrame } from './openings.js';
 import { siteClearance, floorClearance } from './clearance.js';
 import { capQuads } from './components.js';
 import { flowLines, figures } from './graphics.js';
@@ -90,7 +91,7 @@ function buildStyleDGreenery(trees, shrubs, planterBeds, yDefault, clear, M, see
 }
 
 // Build windows with sill wall, header wall + unbroken Klein-blue halftone cap, 5 cm stone sill, mullions, glazing
-function buildWindows(winList, y0, yc, M, parent, cap) {
+function buildWindows(winList, y0, yc, M, parent, cap, inW = null) {
   if (!winList || !winList.length) return;
   const solidWalls = [], panes = [], frames = [], sills = [], caps = [];
 
@@ -102,16 +103,26 @@ function buildWindows(winList, y0, yc, M, parent, cap) {
     if (L < 0.1) continue;
     const ux = dx / L, uz = dz / L, nx = -uz, nz = ux;
 
-    if (sill > y0 + 0.03) solidWalls.push(bar(a, b, y0, sill, t));
-    if (top < yc - 0.02) {
-      solidWalls.push(bar(a, b, top, yc, t));
+    // closure pass: spandrel + lintel centred on the real wall, as deep as the jambs, running into the jamb masses
+    let q = null;
+    const fr = inW ? openingFrame(inW, a, b, t) : null;
+    if (fr && (fr.jA || fr.jB) && fr.hi - fr.lo > 0.06) {
+      const P = fr.at, s0 = fr.jA ? fr.sA - fr.extA : 0, s1 = fr.jB ? fr.sB + fr.extB : L;
+      q = [P(s0, fr.lo), P(s1, fr.lo), P(s1, fr.hi), P(s0, fr.hi)];
+    }
+    if (!q) {
       const ht = t / 2;
-      caps.push([
+      q = [
         [a[0] - nx * ht, a[1] - nz * ht],
         [b[0] - nx * ht, b[1] - nz * ht],
         [b[0] + nx * ht, b[1] + nz * ht],
         [a[0] + nx * ht, a[1] + nz * ht],
-      ]);
+      ];
+    }
+    if (sill > y0 + 0.03) solidWalls.push(extrude([q], y0, sill));
+    if (top < yc - 0.02) {
+      solidWalls.push(extrude([q], top, yc));
+      caps.push(q);
     }
     panes.push(bar(a, b, sill + 0.03, top - 0.03, 0.02));
     frames.push(bar(a, b, sill, sill + 0.045, 0.065), bar(a, b, top - 0.045, top, 0.065));
@@ -166,7 +177,7 @@ export function buildGenericFloor(data, f, M, { nextFloor } = {}) {
   }
 
   // Windows (silled) vs full-height glazing
-  buildWindows(F.windows, y0, yc, M, g, cap);
+  buildWindows(F.windows, y0, yc, M, g, cap, makeInWall(F.walls || []));
   if (F.glass && F.glass.length) {
     // Only extrude glass segments that aren't already in F.windows
     const segs = F.glass.filter(s => Array.isArray(s) && s.length >= 4);

@@ -21,7 +21,7 @@ export function paintSky(tex, { zenith, horizon, ground, k = 1 }) {
     for (let i = 0; i < W; i++) { const o = (j * W + i) * 4; data[o] = c.r * k; data[o + 1] = c.g * k; data[o + 2] = c.b * k; data[o + 3] = 1; }
   }
   tex.needsUpdate = true;
-  tex.needsPMREMUpdate = true;                                // raster IBL re-filters when the pixels change
+  tex.needsPMREMUpdate = true;                                // note: Three.js r172 caches PMREM by texture instance; pass a fresh skyTexture() on look change
   return tex;
 }
 

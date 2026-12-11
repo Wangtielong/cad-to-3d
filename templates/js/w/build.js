@@ -75,7 +75,15 @@ export function furnitureGeometry(list, y0, { tallTop = null } = {}) {
         const d = Math.min(0.24, W * 0.28);
         b(-hl, 0, -hw, hl, 0.4, hw); b(-hl, 0.4, bv - s * d, hl, 0.74, bv); break;
       }
-      case 'bed': b(-hl, 0, -hw, hl, 0.46, hw); b(s * hl - s * 0.12, 0, -hw, s * hl, 1.0, hw); break;
+      case 'bed': {
+        // Mirror-safe for both back = +1 and back = -1; non-overlapping headboard + mattress avoids coplanar z-fighting
+        const headU = s * hl, hd = 0.12;
+        const uSpan = (a0, b0) => { const ua = headU - s * a0, ub = headU - s * b0; return [Math.min(ua, ub), Math.max(ua, ub)]; };
+        const [hu0, hu1] = uSpan(0, hd), [mu0, mu1] = uSpan(hd, 2 * hl);
+        b(hu0, 0, -hw, hu1, 1.0, hw);
+        b(mu0, 0, -hw, mu1, 0.46, hw);
+        break;
+      }
       case 'chair': case 'seat': b(-hl, 0, -hw, hl, 0.45, hw); break;
       case 'table': b(-hl, 0.7, -hw, hl, 0.76, hw); b(-hl * 0.55, 0, -hw * 0.35, hl * 0.55, 0.7, hw * 0.35); break;
       case 'roundDining': cyl(L / 2, 0.7, 0.76); cyl(L * 0.18, 0, 0.7, 24); break;

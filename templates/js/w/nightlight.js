@@ -12,7 +12,7 @@ const RES = 0.15;
 export const CATS = ['public', 'private', 'leisure', 'service', 'other'];
 export const CAT_NAMES = { public: '公共', private: '私密', leisure: '休闲', service: '后勤', other: '走廊 / 其他' };
 const CAT_RE = [
-  ['service', /厨房|洗衣|库房|员工|车库|设备|储|保姆|家政|生活阳台/],
+  ['service', /厨房|洗衣|库房|员工|车库|设备|储|保姆|家政|生活阳台|卫生间|客卫|主卫|卫浴/],
   ['private', /卧|衣帽|书房|长辈|儿童|客房|安全屋|套|卫浴|主卫|玄关/],
   ['leisure', /酒|雪茄|收藏|影|歌|健身|SPA|斯诺克|棋牌|泳池|音乐|品茗|休闲厅|花园/],
   ['public', /客厅|门厅|茶|家庭|餐|宴|起居|休闲|私享|楼梯|中庭|庭|廊|挑空|露台|阳台/],
@@ -20,10 +20,11 @@ const CAT_RE = [
 const catOf = name => (CAT_RE.find(([, re]) => re.test(name)) || ['other'])[0];
 
 export const SCENES = [
-  { id: 'all', name: '全屋', k: 2900, fill: 0.55, pool: 0.78, wash: 0.65, spill: 0.48, glow: 0.45, rooms: { public: 1, private: 1, leisure: 1, service: 0.8, other: 0.85 } },
-  { id: 'host', name: '会客', k: 3000, fill: 0.5, pool: 0.95, wash: 0.75, spill: 0.5, glow: 0.5, rooms: { public: 1.1, private: 0.12, leisure: 0.9, service: 0.45, other: 0.6 } },
-  { id: 'rest', name: '就寝', k: 2400, fill: 0.24, pool: 0.45, wash: 0.5, spill: 0.16, glow: 0.2, rooms: { public: 0.1, private: 1, leisure: 0.05, service: 0.08, other: 0.25 } },
-  { id: 'gallery', name: '展陈', k: 3600, fill: 0.25, pool: 0.55, wash: 1.15, spill: 0.3, glow: 0.35, rooms: { public: 1, private: 1, leisure: 1, service: 0.7, other: 0.9 } },
+  // Balanced slate-twilight night lighting: 2900K champagne warmth + crystal-clear glass (low glass glow avoids orange wash)
+  { id: 'all', name: '全屋', k: 2900, fill: 0.50, pool: 0.78, wash: 0.65, spill: 0.46, glow: 0.12, rooms: { public: 1, private: 0.92, leisure: 1, service: 0.54, other: 0.68 } },
+  { id: 'host', name: '会客', k: 3000, fill: 0.48, pool: 0.92, wash: 0.75, spill: 0.48, glow: 0.14, rooms: { public: 1.08, private: 0.14, leisure: 0.9, service: 0.42, other: 0.58 } },
+  { id: 'rest', name: '就寝', k: 2450, fill: 0.24, pool: 0.46, wash: 0.52, spill: 0.16, glow: 0.06, rooms: { public: 0.12, private: 1, leisure: 0.06, service: 0.08, other: 0.24 } },
+  { id: 'gallery', name: '展陈', k: 3500, fill: 0.26, pool: 0.55, wash: 1.12, spill: 0.28, glow: 0.10, rooms: { public: 1, private: 1, leisure: 1, service: 0.7, other: 0.88 } },
 ];
 
 export function kelvin(K, out = new THREE.Color()) {
@@ -116,7 +117,7 @@ export function bakeFloor(F, labels = []) {
     A[i] = Math.exp(-Math.max(0, d[i] - 0.22) / 0.34);
   }
   {
-    const TASK = { table: 1, roundTable: 1, roundDining: 1, snooker: 1, coffee: 0.9, roundCoffee: 0.9, rug: 0.78, sectional: 0.75, sofa: 0.65, bed: 0.82, vanity: 0.68 };
+    const TASK = { table: 1, roundTable: 0.85, roundDining: 1, snooker: 1, coffee: 0.9, roundCoffee: 0.95, rug: 0.7, sectional: 0.85, sofa: 0.9, bed: 0.95, vanity: 0.5 };
     for (const [t, x, z, L, Wd, ang] of F.furniture || []) {
       const k = TASK[t]; if (!k) continue;
       const hl = L / 2, hw = Wd / 2, margin = t === 'rug' ? 0 : 0.32, fall = 0.58, reach = Math.hypot(hl, hw) + margin + fall * 2.2;
@@ -265,12 +266,13 @@ export function setRoomKelvin(bake, id, K) {
   bake.C4[o + 3] = 1;
 }
 
-export function applyScene(sc, bakes, glassMats, night) {
+// shade: 0…1 share of window treatments drawn down → exterior spill and glass glow dim behind closed curtains
+export function applyScene(sc, bakes, glassMats, night, shade = 0) {
   const c = kelvin(sc.k);
   NL.uNLFill.value.copy(c).multiplyScalar(sc.fill);
   NL.uNLPool.value.copy(c).multiplyScalar(sc.pool);
   NL.uNLWash.value.copy(c).multiplyScalar(sc.wash);
-  NL.uNLSpill.value.copy(c).multiplyScalar(sc.spill);
+  NL.uNLSpill.value.copy(c).multiplyScalar(sc.spill * (1 - 0.6 * shade));
   NL.uNLOn.value = night;
   for (const b of bakes) {
     setRoomChannels(b, 0, sc.rooms.other, sc.rooms.other, sc.rooms.other, sc.rooms.other);
@@ -282,7 +284,7 @@ export function applyScene(sc, bakes, glassMats, night) {
     b.kTex.needsUpdate = true;
     b.cTex.needsUpdate = true;
   }
-  for (const m of glassMats) { m.emissive.copy(c); m.emissiveIntensity = night * sc.glow; }
+  for (const m of glassMats) { m.emissive.copy(c); m.emissiveIntensity = night * sc.glow * (1 - 0.5 * shade); }
 }
 
 export function lerpScene(a, b, t) {

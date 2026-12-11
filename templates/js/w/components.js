@@ -5,7 +5,8 @@
 //   headers  : solid white lintels with unbroken Klein-blue halftone section-cut caps
 //   lift     : optional multi-storey elevator cab + landing doors (only built when data.lift is present)
 import * as THREE from 'three';
-import { box, bar, merge } from '../geo.js';
+import { box, bar, merge, extrude } from '../geo.js';
+import { makeInWall, openingFrame } from './openings.js';
 
 const easeIO = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 const smooth = t => t * t * (3 - 2 * t);
@@ -20,7 +21,7 @@ function mk(geo, mat, { cast = true, recv = true, name = 'comp', edge = null, co
   return m;
 }
 
-function leaf(L, h, M, kind, comp, { thick = 0.045, frameless = false, panels = 0, handleAt = 'end' } = {}) {
+function leaf(L, h, M, kind, comp, { thick = 0.045, frameless = false, panels = 0, handleAt = 'end', noHandle = false } = {}) {
   const g = new THREE.Group();
   const hx = handleAt === 'end' ? Math.max(0.08, L - 0.085) : Math.min(L - 0.08, 0.085);
   if (kind === 'glass') {
@@ -28,7 +29,7 @@ function leaf(L, h, M, kind, comp, { thick = 0.045, frameless = false, panels = 
     g.add(mk(box(s + 0.002, r, -0.006, L - s - 0.002, h - r, 0.006), M.glass, { cast: false, recv: false, name: 'glass', edge: 'hard', comp }));
     const fr = [box(0, 0, -fz, L, r, fz), box(0, h - r, -fz, L, h, fz)];
     if (!frameless) fr.push(box(0, r, -fz, s, h - r, fz), box(L - s, r, -fz, L, h - r, fz));
-    fr.push(box(hx - 0.011, 0.86, -0.052, hx + 0.011, 1.46, 0.052));
+    if (!noHandle) fr.push(box(hx - 0.011, 0.86, -0.052, hx + 0.011, 1.46, 0.052));
     g.add(mk(merge(fr), M.frame, { name: 'frames', edge: 'soft', comp }));
   } else if (panels) {
     const t = thick, parts = [box(0.02, 0.03, -t / 2 + 0.012, L - 0.02, h - 0.03, t / 2 - 0.012)];
@@ -36,7 +37,14 @@ function leaf(L, h, M, kind, comp, { thick = 0.045, frameless = false, panels = 
     g.add(mk(merge(parts), M.door, { name: 'door', edge: 'soft', comp }));
   } else {
     g.add(mk(box(0.003, 0.008, -thick / 2, L - 0.003, h, thick / 2), M.door, { name: 'door', edge: 'soft', comp }));
-    g.add(mk(box(hx - 0.01, 0.88, -thick / 2 - 0.032, hx + 0.01, 1.24, thick / 2 + 0.032), M.frame, { name: 'frames', comp }));
+    // Pocket doors slide into a wall slot: use a flush recessed pull instead of a protruding handle
+    if (noHandle) {
+      const pulls = [];
+      for (const sg of [1, -1]) pulls.push(box(hx - 0.007, 0.94, sg * (thick / 2) - 0.0015, hx + 0.007, 1.12, sg * (thick / 2) + 0.0015));
+      g.add(mk(merge(pulls), M.frame, { name: 'frames', comp }));
+    } else {
+      g.add(mk(box(hx - 0.01, 0.88, -thick / 2 - 0.032, hx + 0.01, 1.24, thick / 2 + 0.032), M.frame, { name: 'frames', comp }));
+    }
   }
   return g;
 }
@@ -81,18 +89,19 @@ function buildDoor(d, M, parent, floor, floorY = 0) {
     const u = [(x1 - x0) / L, (z1 - z0) / L], n = [-u[1], u[0]];
     const rot = -Math.atan2(u[1], u[0]);
     const dir = d.dir || u;
-    const leavesN = d.leaves || d.panels || 2;
-    const travel = d.travel ?? (L / leavesN) * 0.85;
+    const leavesN = d.kind === 'pocket' ? (d.leaves || 1) : (d.leaves || d.panels || 2);
+    const travel = d.travel ?? (d.kind === 'pocket' ? L * 0.9 : (L / leavesN) * 0.85);
     const groups = [];
     const make = (s0, len, off, moving, mult = 1) => {
       const G = new THREE.Group(); G.rotation.y = rot;
       const base = new THREE.Vector3(x0 + u[0] * s0 + n[0] * off, yBase, z0 + u[1] * s0 + n[1] * off);
       G.position.copy(base);
-      const glass = (d.mat ?? 'glass') === 'glass';
+      const glass = (d.mat ?? (d.kind === 'pocket' ? 'white' : 'glass')) === 'glass';
       G.add(leaf(len, h, M, glass ? 'glass' : 'white', comp, {
-        thick: d.thick || (glass ? 0.035 : 0.045),
+        thick: d.thick || (glass ? 0.035 : 0.042),
         panels: d.up ? 5 : 0,
         handleAt: Math.sign(dir[0] * u[0] + dir[1] * u[1]) > 0 ? 'start' : 'end',
+        noHandle: d.kind === 'pocket' || d.noHandle === true,
       }));
       parent.add(G); groups.push({ G, base, moving, mult });
     };
@@ -197,30 +206,41 @@ export function capQuads(quads, y) {
   return g;
 }
 
-export function buildHeaders(list, M, parent, cap, defaultY1) {
+export function buildHeaders(list, M, parent, cap, defaultY1, inW = null) {
   if (!list || !list.length) return 0;
-  const parts = [], caps = [];
-  let capY = defaultY1;
+  const parts = [], capsByY = new Map();
   for (const h of list) {
     const y0 = h.y0;
     const y1 = h.y1 ?? defaultY1;
-    capY = y1;
-    let n = h.n, s0, s1;
+    let quad = null;
     if (h.n && h.s) {
-      [s0, s1] = h.s;
+      const P = (p, s) => [p[0] + h.n[0] * s, p[1] + h.n[1] * s];
+      quad = [P(h.a, h.s[0]), P(h.b, h.s[0]), P(h.b, h.s[1]), P(h.a, h.s[1])];
     } else {
-      const dx = h.b[0] - h.a[0], dz = h.b[1] - h.a[1], L = Math.hypot(dx, dz) || 1;
-      n = [-dz / L, dx / L];
       const t = h.t || 0.2;
-      s0 = -t / 2; s1 = t / 2;
+      const fr = !h.fixed && inW ? openingFrame(inW, h.a, h.b, t) : null;
+      if (fr && (fr.jA || fr.jB) && fr.hi - fr.lo > 0.06) {
+        // closure pass: centred on the real wall, as deep as the shared jamb faces, running up to 6 cm into each jamb
+        const P = fr.at;
+        const s0 = fr.jA ? fr.sA - fr.extA : 0;
+        const s1 = fr.jB ? fr.sB + fr.extB : fr.L;
+        quad = [P(s0, fr.lo), P(s1, fr.lo), P(s1, fr.hi), P(s0, fr.hi)];
+      } else {
+        const dx = h.b[0] - h.a[0], dz = h.b[1] - h.a[1], L = Math.hypot(dx, dz) || 1, n = [-dz / L, dx / L];
+        const P = (p, s) => [p[0] + n[0] * s, p[1] + n[1] * s];
+        quad = [P(h.a, -t / 2), P(h.b, -t / 2), P(h.b, t / 2), P(h.a, t / 2)];
+      }
     }
-    const P = (p, s) => [p[0] + n[0] * s, p[1] + n[1] * s];
-    parts.push(bar(P(h.a, (s0 + s1) / 2), P(h.b, (s0 + s1) / 2), y0, y1, Math.abs(s1 - s0)));
-    caps.push([P(h.a, s0), P(h.b, s0), P(h.b, s1), P(h.a, s1)]);
+    parts.push(extrude([quad], y0, y1));
+    const key = Math.round(y1 * 1000) / 1000;
+    if (!capsByY.has(key)) capsByY.set(key, []);
+    capsByY.get(key).push(quad);
   }
   parent.add(mk(merge(parts), M.white, { name: 'walls', edge: 'hard' }));
-  if (cap && caps.length) {
-    const c = mk(capQuads(caps, capY + 0.004), M.cut, { cast: false, name: 'cut' });
+  if (cap && capsByY.size) {
+    const capGeos = [];
+    for (const [y1, quads] of capsByY) capGeos.push(capQuads(quads, y1 + 0.004));
+    const c = mk(merge(capGeos), M.cut, { cast: false, name: 'cut' });
     c.renderOrder = 0;
     cap.add(c);
   }
@@ -278,6 +298,7 @@ export function buildComponents({ data, floors, site, siteM, scene, order }) {
   for (const f of ORDER) {
     const F = floors[f], D = data.floors[f], Lv = data.levels[f];
     const g = new THREE.Group(); g.name = 'comps-' + f;
+    const inW = makeInWall(D.walls || []);
     for (const d of D.doors || []) {
       const c = buildDoor(d, F.M, g, f, Lv.floor);
       doors.push(c); byId.set('door:' + d.id, c);
@@ -287,7 +308,7 @@ export function buildComponents({ data, floors, site, siteM, scene, order }) {
       if (k) { curtains.push(k); byId.set('curtain:' + c.id, k); }
     }
     buildGlassPartitions(D.glassPartitions, Lv.floor, F.M, g);
-    nHeaders += buildHeaders(D.headers, F.M, g, F.cap, Lv.ceil);
+    nHeaders += buildHeaders(D.headers, F.M, g, F.cap, Lv.ceil, inW);
     F.group.add(g); F.comps = g;
   }
 
@@ -392,6 +413,8 @@ export function buildComponents({ data, floors, site, siteM, scene, order }) {
     cycleLift() { if (!lift) return null; const i = (Math.round(lift.phase === 'moving' ? lift.to : lift.s) + 1) % ORDER.length; setLiftFloor(ORDER[i]); return ORDER[i]; },
     get liftFloor() { return lift ? ORDER[Math.round(lift.phase === 'idle' || lift.phase === 'opening' ? lift.s : lift.to)] : null; },
     get doorsOpen() { return doors.length ? doors.reduce((s, c) => s + c.target, 0) / doors.length : 0; },
+    // share of window treatments currently drawn down (0 = all open), for night spill & light-well coupling
+    shading() { return curtains.length ? curtains.reduce((s, c) => s + (1 - c.t), 0) / curtains.length : 0; },
     get curtainsOpen() { return curtains.length ? curtains.reduce((s, c) => s + c.target, 0) / curtains.length : 0; },
     get busy() { return (lift && lift.phase !== 'idle') || doors.some(c => c.t !== c.target) || curtains.some(c => c.t !== c.target); },
     setNight(k) {
