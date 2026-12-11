@@ -6,7 +6,7 @@
 
 无需打开 SketchUp / 3ds Max · 板楼平层 / 复式 / 别墅全适配 · 1:1 CAD 叠图硬校验 · 浏览器直开 · 日夜四通道暖光
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-002FA7.svg)](LICENSE)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-002FA7.svg)](LICENSE)
 [![Three.js](https://img.shields.io/badge/Engine-Three.js_WebGL-1d1d1f.svg)](https://threejs.org/)
 [![Skill](https://img.shields.io/badge/Agent_Skill-Claude_Code_%7C_Antigravity_%7C_Codex-002FA7.svg)](SKILL.md)
 
@@ -22,7 +22,7 @@
 
 传统的室内设计方案汇报大多停留在 **2D 平面图 + 静态 PPT**，客户很难一眼看懂空间动线、多层上下关系和早晚灯光氛围；而临时拉全套 3D 渲染又太费时间。
 
-这个开源仓库是一套**开箱即用的 AI Agent Skill + 通用 CAD 几何提取脚本 + Three.js 建筑画廊白模渲染引擎**。把它装进你的 AI 编程工具，放进 CAD 图纸，就能带着 AI 分步生成一套**发个网页就能逛的 3D 交互白模方案**：
+这个源码公开仓库是一套**开箱即用的 AI Agent Skill + 通用 CAD 几何提取脚本 + Three.js 建筑画廊白模渲染引擎**。把它装进你的 AI 编程工具，放进 CAD 图纸，就能带着 AI 分步生成一套**发个网页就能逛的 3D 交互白模方案**：
 
 | 夜间暖光全景 · 四通道建筑布光 | 白模 + 跨层动线 + 多灯光实景合体 |
 | :---: | :---: |
@@ -120,6 +120,14 @@ git clone https://github.com/Wangtielong/cad-to-3d.git ~/.claude/skills/cad-to-3
 
 ---
 
-## License
+## License / 授权声明
 
-基于 [MIT License](LICENSE) 开源，欢迎设计师与开发者自由复用、二开和分享。
+本项目采用 **[PolyForm Noncommercial License 1.0.0](LICENSE)**（非商用源码可用协议）发布：
+
+- **允许（Permitted）**：欢迎个人下载、学习、研究、测试及非商业性质的体验与分享（分发时须保留本协议及下方版权声明）。
+- **禁止（Not Permitted）**：**严禁任何形式的商业使用**，包括但不限于二次开发后售卖、商业项目/外包交付盈利，或由企业、第三方平台封装集成至商业产品 / SaaS 服务中牟利。
+- **商业授权（Commercial Licensing）**：如需用于商业用途、企业内部/平台集成或定制合作，请通过 GitHub 联系仓库作者获取商业授权。
+
+```text
+Required Notice: Copyright (c) 2026 Wangtielong / CAD-to-3D Contributors (https://github.com/Wangtielong/cad-to-3d)
+```
